@@ -40,7 +40,7 @@ _QUALIFIED_NAME_RE = re.compile(_QUALIFIED_NAME_PATTERN)
 
 _NAME_MAX_CHARS = 150
 _TYPE_MAX_CHARS = 200
-_PATH_MAX_CHARS = 300
+PATH_MAX_CHARS = 300
 
 
 # --- Common rules ---
@@ -305,7 +305,7 @@ class BuildResult(BaseModel):
 # --- Path rules ---
 # Paths are relative to the Gradle project root, '/'-separated and normalized
 # (no '', '.' or '..' segments), so that two paths to the same file compare equal.
-def _validate_relative_path(value: str) -> str:
+def validate_relative_path(value: str) -> str:
     if value.startswith(("/", "file:")):
         raise ValueError(f"path must be relative to the project root, got {value!r}")
     if "\\" in value:
@@ -318,8 +318,8 @@ def _validate_relative_path(value: str) -> str:
     return value
 
 
-def _validate_source_path(value: str, source_set: Literal["main", "test"]) -> str:
-    parts = _validate_relative_path(value).split("/")
+def validate_source_path(value: str, source_set: Literal["main", "test"]) -> str:
+    parts = validate_relative_path(value).split("/")
     if "androidTest" in parts:
         raise ValueError(f"path must not be in an androidTest source set, got {value!r}")
     file_name = parts[-1]
@@ -404,14 +404,16 @@ class FunctionSignature(BaseModel):
         max_length=20,
         description="Parameters in declaration order; names are unique.",
     )
-    return_type: str = Field(
+    return_type: str | None = Field(
         min_length=1,
         max_length=_TYPE_MAX_CHARS,
-        description="Kotlin return type as written in the source; 'Unit' when omitted.",
+        description="Return type annotation text if written; 'Unit' for a block body without "
+        "annotation; None when unknown (expression body without annotation).",
     )
     is_suspend: bool = Field(description="True if the function is declared 'suspend'.")
-    returns_flow: bool = Field(
-        description="True if the return type is a Flow (Flow, StateFlow, SharedFlow, ...).",
+    returns_flow: bool | None = Field(
+        description="True if the return type is a Flow (Flow, StateFlow, SharedFlow, ...); "
+        "None when return_type is unknown.",
     )
 
     @field_validator("parameters")
@@ -420,6 +422,12 @@ class FunctionSignature(BaseModel):
         if repeated := _duplicates([parameter.name for parameter in value]):
             raise ValueError(f"parameter names must be unique, duplicated: {', '.join(repeated)}")
         return value
+
+    @model_validator(mode="after")
+    def require_return_type_and_returns_flow_together(self) -> Self:
+        if (self.return_type is None) != (self.returns_flow is None):
+            raise ValueError("return_type and returns_flow must be both set or both None")
+        return self
 
 
 # --- PropertySignature ---
@@ -433,14 +441,22 @@ class PropertySignature(BaseModel):
         pattern=KOTLIN_IDENTIFIER_PATTERN,
         description="Property name: a plain Kotlin identifier.",
     )
-    type: str = Field(
+    type: str | None = Field(
         min_length=1,
         max_length=_TYPE_MAX_CHARS,
-        description="Kotlin type as written in the source, e.g. 'StateFlow<UiState>'.",
+        description="Type annotation text if written, e.g. 'StateFlow<UiState>'; None when "
+        "unknown (property without annotation).",
     )
-    is_flow: bool = Field(
-        description="True if the type is a Flow (Flow, StateFlow, SharedFlow, ...).",
+    is_flow: bool | None = Field(
+        description="True if the type is a Flow (Flow, StateFlow, SharedFlow, ...); None when "
+        "type is unknown.",
     )
+
+    @model_validator(mode="after")
+    def require_type_and_is_flow_together(self) -> Self:
+        if (self.type is None) != (self.is_flow is None):
+            raise ValueError("type and is_flow must be both set or both None")
+        return self
 
 
 # --- RelatedType ---
@@ -450,12 +466,12 @@ class RelatedType(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     name: str = Field(
-        max_length=_PATH_MAX_CHARS,
+        max_length=PATH_MAX_CHARS,
         pattern=_QUALIFIED_NAME_PATTERN,
         description="Fully qualified name, e.g. 'com.example.sandbox.UserRepository'.",
     )
     source_file: str | None = Field(
-        max_length=_PATH_MAX_CHARS,
+        max_length=PATH_MAX_CHARS,
         description="Declaring file relative to the Gradle project root; None for library types.",
     )
     declaration: str = Field(
@@ -467,7 +483,7 @@ class RelatedType(BaseModel):
     @field_validator("source_file")
     @classmethod
     def require_relative_source_file(cls, value: str | None) -> str | None:
-        return None if value is None else _validate_relative_path(value)
+        return None if value is None else validate_relative_path(value)
 
 
 # --- TargetClassContext ---
@@ -477,7 +493,7 @@ class TargetClassContext(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     module: str = Field(
-        max_length=_PATH_MAX_CHARS,
+        max_length=PATH_MAX_CHARS,
         pattern=GRADLE_MODULE_PATH_PATTERN,
         description="Gradle module path: ':' for the root project, otherwise one or more "
         "':'-prefixed segments of letters, digits, '_', '-' or '.', e.g. ':core'.",
@@ -486,12 +502,12 @@ class TargetClassContext(BaseModel):
         description="Whether the module is a pure JVM or an Android module.",
     )
     source_file: str = Field(
-        max_length=_PATH_MAX_CHARS,
+        max_length=PATH_MAX_CHARS,
         description="Kotlin file declaring the class, relative to the Gradle project root, "
         "inside a 'src/main/' directory.",
     )
     package: str = Field(
-        max_length=_PATH_MAX_CHARS,
+        max_length=PATH_MAX_CHARS,
         pattern=JVM_PACKAGE_PATTERN,
         description="Package of the class, e.g. 'com.example.sandbox'.",
     )
@@ -524,7 +540,7 @@ class TargetClassContext(BaseModel):
         description="Types the class depends on; fully qualified names are unique.",
     )
     existing_test_file: str | None = Field(
-        max_length=_PATH_MAX_CHARS,
+        max_length=PATH_MAX_CHARS,
         description="Existing unit test file for the class, relative to the Gradle project "
         "root, inside a 'src/test/' directory; None if there is none.",
     )
@@ -541,12 +557,12 @@ class TargetClassContext(BaseModel):
     @field_validator("source_file")
     @classmethod
     def require_main_source_file(cls, value: str) -> str:
-        return _validate_source_path(value, "main")
+        return validate_source_path(value, "main")
 
     @field_validator("existing_test_file")
     @classmethod
     def require_test_source_file(cls, value: str | None) -> str | None:
-        return None if value is None else _validate_source_path(value, "test")
+        return None if value is None else validate_source_path(value, "test")
 
     @field_validator("constructor_params")
     @classmethod
@@ -733,7 +749,7 @@ class CodePatchPlan(BaseModel):
     @field_validator("target_class")
     @classmethod
     def check_target_class(cls, value: str) -> str:
-        name = _clean_text(value, "target_class", _PATH_MAX_CHARS)
+        name = _clean_text(value, "target_class", PATH_MAX_CHARS)
         if not _QUALIFIED_NAME_RE.fullmatch(name):
             raise ValueError(
                 f"target_class must be a fully qualified class name like "
@@ -744,7 +760,7 @@ class CodePatchPlan(BaseModel):
     @field_validator("test_file")
     @classmethod
     def check_test_file(cls, value: str) -> str:
-        return _validate_source_path(_clean_text(value, "test_file", _PATH_MAX_CHARS), "test")
+        return validate_source_path(_clean_text(value, "test_file", PATH_MAX_CHARS), "test")
 
     @field_validator("test_class_name")
     @classmethod

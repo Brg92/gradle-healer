@@ -19,7 +19,7 @@ from gradle_healer.core.schemas import (
     PropertySignature,
     RelatedType,
     TargetClassContext,
-    _validate_source_path,
+    validate_source_path,
 )
 from tests.core.user_view_model import (
     SANDBOX,
@@ -113,7 +113,7 @@ def test_fully_qualified_name_is_not_serialized() -> None:
     ],
 )
 def test_source_path_accepts(path: str, source_set: Literal["main", "test"]) -> None:
-    assert _validate_source_path(path, source_set) == path
+    assert validate_source_path(path, source_set) == path
 
 
 @pytest.mark.parametrize(
@@ -137,7 +137,7 @@ def test_source_path_accepts(path: str, source_set: Literal["main", "test"]) -> 
 )
 def test_source_path_rejects(path: str, source_set: Literal["main", "test"], message: str) -> None:
     with pytest.raises(ValueError, match=re.escape(message)):
-        _validate_source_path(path, source_set)
+        validate_source_path(path, source_set)
 
 
 def test_context_source_file_must_be_main() -> None:
