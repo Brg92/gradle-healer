@@ -6,13 +6,26 @@ All blocking filesystem, TOML, and tree-sitter-kotlin work runs off the event lo
 
 import asyncio
 import re
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from tree_sitter import Language, Node, Parser
-from tree_sitter_kotlin import language as kotlin_language
+from tree_sitter import Node
 
+from gradle_healer.analysis._kts import (
+    annotated_lambda_body,
+    call_name,
+    extract_navigation_chain,
+    extract_plain_string,
+    is_confined_dir,
+    is_confined_file,
+    load_version_catalog,
+    named_string_arg,
+    node_text,
+    normalize_catalog_key,
+    parse_kotlin,
+    single_string_arg,
+    value_arguments,
+)
 from gradle_healer.core.schemas import (
     GRADLE_MODULE_PATH_PATTERN,
     PATH_MAX_CHARS,
@@ -27,7 +40,6 @@ from gradle_healer.tools.gradle_runner import WRAPPER_NAME
 _MESSAGE_MAX_CHARS = 500
 _ELLIPSIS = "…"
 _MODULE_PATH_RE = re.compile(GRADLE_MODULE_PATH_PATTERN)
-_KOTLIN_LANGUAGE = Language(kotlin_language())
 
 _ANDROID_PLUGIN_IDS = frozenset(
     {
@@ -51,79 +63,6 @@ def _error(code: AgentErrorCode, message: str) -> AgentError:
     if len(message) > _MESSAGE_MAX_CHARS:
         message = message[: _MESSAGE_MAX_CHARS - len(_ELLIPSIS)] + _ELLIPSIS
     return AgentError(stage=AgentStage.INGESTION, code=code, message=message)
-
-
-def _is_confined_file(path: Path, project_root: Path) -> bool:
-    resolved = path.resolve()
-    return resolved.is_relative_to(project_root) and resolved.is_file()
-
-
-def _is_confined_dir(path: Path, project_root: Path) -> bool:
-    resolved = path.resolve()
-    return resolved.is_relative_to(project_root) and resolved.is_dir()
-
-
-def _parse_kotlin(source: bytes) -> Node:
-    parser = Parser(_KOTLIN_LANGUAGE)
-    return parser.parse(source).root_node
-
-
-def _node_text(node: Node, source: bytes) -> str:
-    return source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
-
-
-def _extract_plain_string(node: Node, source: bytes) -> str | None:
-    """Return the text of a plain Kotlin string literal, or None if interpolated."""
-    if node.type != "string_literal":
-        return None
-    parts: list[str] = []
-    for child in node.children:
-        if child.type in ('"', '"""'):
-            continue
-        if child.type == "string_content":
-            text = _node_text(child, source)
-            if "$" in text:
-                return None
-            parts.append(text)
-        else:
-            # Rejects interpolation (${...}) and any unexpected child nodes.
-            return None
-    return "".join(parts)
-
-
-def _call_name(call_node: Node, source: bytes) -> str | None:
-    if call_node.type != "call_expression":
-        return None
-    callee = call_node.children[0] if call_node.children else None
-    if callee is None or callee.type != "identifier":
-        return None
-    return _node_text(callee, source)
-
-
-def _value_arguments(call_node: Node) -> list[Node]:
-    for child in call_node.children:
-        if child.type == "value_arguments":
-            return [arg for arg in child.children if arg.type == "value_argument"]
-    return []
-
-
-def _annotated_lambda_body(call_node: Node) -> list[Node] | None:
-    for child in call_node.children:
-        if child.type == "annotated_lambda":
-            for inner in child.children:
-                if inner.type == "lambda_literal":
-                    return list(inner.children)
-    return None
-
-
-def _single_string_arg(call_node: Node, source: bytes) -> str | None:
-    args = _value_arguments(call_node)
-    if len(args) != 1:
-        return None
-    arg = args[0]
-    if len(arg.children) != 1:
-        return None
-    return _extract_plain_string(arg.children[0], source)
 
 
 def _normalize_module_path(raw: str) -> str | None:
@@ -157,20 +96,20 @@ def _parse_project_dir_override(assignment_node: Node, source: bytes) -> _Projec
     if left.type != "navigation_expression" or len(left.children) < 3:
         return None
     project_call, dot, member = left.children[0], left.children[1], left.children[2]
-    if dot.type != "." or member.type != "identifier" or _node_text(member, source) != "projectDir":
+    if dot.type != "." or member.type != "identifier" or node_text(member, source) != "projectDir":
         return None
-    if _call_name(project_call, source) != "project":
+    if call_name(project_call, source) != "project":
         return None
-    raw_module = _single_string_arg(project_call, source)
+    raw_module = single_string_arg(project_call, source)
     if raw_module is None:
         return None
     module_path = _normalize_module_path(raw_module)
     if module_path is None:
         return None
 
-    if _call_name(right, source) != "file":
+    if call_name(right, source) != "file":
         return None
-    raw_dir = _single_string_arg(right, source)
+    raw_dir = single_string_arg(right, source)
     if raw_dir is None:
         return None
     normalized_dir = _normalize_project_dir(raw_dir)
@@ -182,17 +121,17 @@ def _parse_project_dir_override(assignment_node: Node, source: bytes) -> _Projec
 def _parse_settings_modules(settings_file: Path) -> dict[str, str]:
     """Return ``{module_path: relative_posix_dir}`` from ``settings.gradle.kts``."""
     source = settings_file.read_bytes()
-    root = _parse_kotlin(source)
+    root = parse_kotlin(source)
 
     modules: dict[str, str] = {}
     overrides: list[_ProjectDirOverride] = []
 
     for child in root.children:
-        if child.type == "call_expression" and _call_name(child, source) == "include":
-            for arg in _value_arguments(child):
+        if child.type == "call_expression" and call_name(child, source) == "include":
+            for arg in value_arguments(child):
                 if len(arg.children) != 1:
                     continue
-                raw = _extract_plain_string(arg.children[0], source)
+                raw = extract_plain_string(arg.children[0], source)
                 if raw is None:
                     continue
                 module_path = _normalize_module_path(raw)
@@ -212,41 +151,6 @@ def _parse_settings_modules(settings_file: Path) -> dict[str, str]:
     return modules
 
 
-def _load_catalog_plugins(project_root: Path) -> dict[str, str]:
-    """Map normalized version-catalog plugin keys to plugin IDs."""
-    catalog_file = project_root / "gradle" / "libs.versions.toml"
-    if not _is_confined_file(catalog_file, project_root):
-        return {}
-    try:
-        with catalog_file.open("rb") as handle:
-            data = tomllib.load(handle)
-    except tomllib.TOMLDecodeError:
-        return {}
-
-    plugins_section = data.get("plugins")
-    if not isinstance(plugins_section, dict):
-        return {}
-
-    resolved: dict[str, str] = {}
-    for key, value in plugins_section.items():
-        if not isinstance(key, str):
-            continue
-        if isinstance(value, str):
-            plugin_id = value.split(":", 1)[0].strip()
-            if not plugin_id:
-                continue
-        elif isinstance(value, dict):
-            raw_id = value.get("id")
-            if not isinstance(raw_id, str) or not raw_id.strip():
-                continue
-            plugin_id = raw_id
-        else:
-            continue
-        normalized_key = key.replace("-", ".").replace("_", ".")
-        resolved[normalized_key] = plugin_id
-    return resolved
-
-
 def _unwrap_plugin_call(stmt: Node, source: bytes) -> Node | None:
     """Unwrap infix/chained ``version`` and ``apply`` modifiers from a plugin statement.
 
@@ -259,12 +163,12 @@ def _unwrap_plugin_call(stmt: Node, source: bytes) -> Node | None:
             lhs, op, rhs = current.children
             if op.type != "identifier":
                 return None
-            op_name = _node_text(op, source)
+            op_name = node_text(op, source)
             if op_name == "version":
                 current = lhs
                 continue
             if op_name == "apply":
-                if _node_text(rhs, source) != "true":
+                if node_text(rhs, source) != "true":
                     return None
                 current = lhs
                 continue
@@ -275,15 +179,15 @@ def _unwrap_plugin_call(stmt: Node, source: bytes) -> Node | None:
             if callee.type == "navigation_expression" and len(callee.children) >= 3:
                 receiver, dot, member = callee.children[0], callee.children[1], callee.children[2]
                 if dot.type == "." and member.type == "identifier":
-                    member_name = _node_text(member, source)
+                    member_name = node_text(member, source)
                     if member_name == "version":
                         current = receiver
                         continue
                     if member_name == "apply":
-                        args = _value_arguments(current)
+                        args = value_arguments(current)
                         if len(args) != 1 or len(args[0].children) != 1:
                             return None
-                        if _node_text(args[0].children[0], source) != "true":
+                        if node_text(args[0].children[0], source) != "true":
                             return None
                         current = receiver
                         continue
@@ -293,34 +197,10 @@ def _unwrap_plugin_call(stmt: Node, source: bytes) -> Node | None:
         return None
 
 
-def _extract_navigation_chain(node: Node, source: bytes) -> str | None:
-    if node.type == "identifier":
-        return _node_text(node, source)
-    if node.type == "navigation_expression" and len(node.children) >= 3:
-        head = _extract_navigation_chain(node.children[0], source)
-        member = node.children[2]
-        if head is not None and node.children[1].type == "." and member.type == "identifier":
-            return f"{head}.{_node_text(member, source)}"
-    return None
-
-
-def _extract_apply_plugin_id(call_node: Node, source: bytes) -> str | None:
-    for arg in _value_arguments(call_node):
-        children = arg.children
-        if (
-            len(children) == 3
-            and children[0].type == "identifier"
-            and _node_text(children[0], source) == "plugin"
-            and children[1].type == "="
-        ):
-            return _extract_plain_string(children[2], source)
-    return None
-
-
 def _detect_module_kind(build_file: Path, project_root: Path) -> ModuleKind:
     source = build_file.read_bytes()
-    root = _parse_kotlin(source)
-    catalog_plugins = _load_catalog_plugins(project_root)
+    root = parse_kotlin(source)
+    catalog_plugins = load_version_catalog(project_root).plugins
 
     plugin_ids: set[str] = set()
     has_android_block = False
@@ -328,38 +208,37 @@ def _detect_module_kind(build_file: Path, project_root: Path) -> ModuleKind:
     for child in root.children:
         if child.type != "call_expression":
             continue
-        name = _call_name(child, source)
-        if name == "android" and _annotated_lambda_body(child) is not None:
+        name = call_name(child, source)
+        if name == "android" and annotated_lambda_body(child) is not None:
             has_android_block = True
         elif name == "apply":
-            applied = _extract_apply_plugin_id(child, source)
+            applied = named_string_arg(child, source, "plugin")
             if applied is not None:
                 plugin_ids.add(applied)
         elif name == "plugins":
-            body = _annotated_lambda_body(child)
+            body = annotated_lambda_body(child)
             if body is None:
                 continue
             for stmt in body:
                 plugin_call = _unwrap_plugin_call(stmt, source)
                 if plugin_call is None:
                     continue
-                stmt_name = _call_name(plugin_call, source)
+                stmt_name = call_name(plugin_call, source)
                 if stmt_name == "id":
-                    plugin_id = _single_string_arg(plugin_call, source)
+                    plugin_id = single_string_arg(plugin_call, source)
                     if plugin_id is not None:
                         plugin_ids.add(plugin_id)
                 elif stmt_name == "kotlin":
-                    kotlin_plugin = _single_string_arg(plugin_call, source)
+                    kotlin_plugin = single_string_arg(plugin_call, source)
                     if kotlin_plugin is not None:
                         plugin_ids.add(f"org.jetbrains.kotlin.{kotlin_plugin}")
                 elif stmt_name == "alias":
-                    args = _value_arguments(plugin_call)
+                    args = value_arguments(plugin_call)
                     if len(args) != 1 or len(args[0].children) != 1:
                         continue
-                    chain = _extract_navigation_chain(args[0].children[0], source)
+                    chain = extract_navigation_chain(args[0].children[0], source)
                     if chain is not None and chain.startswith("libs.plugins."):
-                        raw_key = chain.removeprefix("libs.plugins.")
-                        normalized_key = raw_key.replace("-", ".").replace("_", ".")
+                        normalized_key = normalize_catalog_key(chain.removeprefix("libs.plugins."))
                         if normalized_key in catalog_plugins:
                             plugin_ids.add(catalog_plugins[normalized_key])
 
@@ -370,9 +249,9 @@ def _detect_module_kind(build_file: Path, project_root: Path) -> ModuleKind:
 
 def _resolve_test_source_root(mod_path: Path, mod_dir: str, project_root: Path) -> str:
     prefix = f"{mod_dir}/" if mod_dir else ""
-    if _is_confined_dir(mod_path / "src" / "test" / "kotlin", project_root):
+    if is_confined_dir(mod_path / "src" / "test" / "kotlin", project_root):
         suffix = "src/test/kotlin"
-    elif _is_confined_dir(mod_path / "src" / "test" / "java", project_root):
+    elif is_confined_dir(mod_path / "src" / "test" / "java", project_root):
         suffix = "src/test/java"
     else:
         suffix = "src/test/kotlin"
@@ -386,7 +265,7 @@ def _ingest_target_sync(project_dir: Path, target_file: str) -> TargetLocation |
             AgentErrorCode.NO_GRADLE_WRAPPER,
             f"Project directory does not exist: {project_dir}",
         )
-    if not _is_confined_file(project_root / WRAPPER_NAME, project_root):
+    if not is_confined_file(project_root / WRAPPER_NAME, project_root):
         return _error(
             AgentErrorCode.NO_GRADLE_WRAPPER,
             f"Gradle wrapper {WRAPPER_NAME!r} not found in {project_root}",
@@ -422,7 +301,7 @@ def _ingest_target_sync(project_dir: Path, target_file: str) -> TargetLocation |
     mod_dir = module_dir(target_file, "main")
     mod_path = project_root / mod_dir if mod_dir else project_root
     build_file = mod_path / "build.gradle.kts"
-    if not _is_confined_file(build_file, project_root):
+    if not is_confined_file(build_file, project_root):
         return _error(
             AgentErrorCode.MODULE_NOT_FOUND,
             f"Missing build.gradle.kts in {describe_dir(mod_dir)}",
@@ -432,7 +311,7 @@ def _ingest_target_sync(project_dir: Path, target_file: str) -> TargetLocation |
         module = ":"
     else:
         settings_file = project_root / "settings.gradle.kts"
-        if not _is_confined_file(settings_file, project_root):
+        if not is_confined_file(settings_file, project_root):
             return _error(
                 AgentErrorCode.MODULE_NOT_FOUND,
                 "Missing settings.gradle.kts at project root for submodule target",
