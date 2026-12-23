@@ -111,17 +111,67 @@ def test_missing_library(library: str, path: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "function",
-    [_function("load", is_suspend=True), _function("load", returns_flow=True)],
-    ids=["suspend", "returns-flow"],
+    ("member", "context_overrides"),
+    [
+        ("load", {"functions": [_function("load", is_suspend=True)]}),
+        ("load", {"functions": [_function("load", returns_flow=True)]}),
+        (
+            "state",
+            {
+                "state_properties": [
+                    {"name": "state", "type": "StateFlow<UiState>", "is_flow": True}
+                ]
+            },
+        ),
+    ],
+    ids=["suspend-fn", "returns-flow-fn", "is-flow-prop"],
 )
-def test_coroutine_function_requires_coroutines_test(function: dict[str, Any]) -> None:
-    plan = plan_data(test_cases=[case_data(mocks=[], uses_turbine=False)])
-    context = context_data(functions=[function], test_libraries=["junit5"])
+def test_coroutine_member_requires_coroutines_test(
+    member: str, context_overrides: dict[str, object]
+) -> None:
+    plan = plan_data(
+        test_cases=[case_data(function_under_test=member, mocks=[], uses_turbine=False)]
+    )
+    context = context_data(**context_overrides, test_libraries=["junit5"])
 
     issues = _validate(plan, context)
 
     assert _codes(issues) == [(PlanIssueCode.MISSING_LIBRARY, "test_cases[0].function_under_test")]
+
+
+@pytest.mark.parametrize(
+    ("member", "context_overrides"),
+    [
+        (
+            "load",
+            {
+                "functions": [
+                    {
+                        "name": "load",
+                        "parameters": [],
+                        "return_type": None,
+                        "is_suspend": False,
+                        "returns_flow": None,
+                    }
+                ]
+            },
+        ),
+        (
+            "state",
+            {"state_properties": [{"name": "state", "type": None, "is_flow": None}]},
+        ),
+    ],
+    ids=["unknown-return-type-fn", "unknown-type-prop"],
+)
+def test_unknown_flow_member_is_known_and_needs_no_coroutines_test(
+    member: str, context_overrides: dict[str, object]
+) -> None:
+    plan = plan_data(
+        test_cases=[case_data(function_under_test=member, mocks=[], uses_turbine=False)]
+    )
+    context = context_data(**context_overrides, test_libraries=["junit5"])
+
+    assert _validate(plan, context) == []
 
 
 def test_plain_function_needs_no_extra_library() -> None:
