@@ -3,7 +3,6 @@
 import json
 import logging
 from collections.abc import Mapping
-from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
@@ -11,20 +10,19 @@ from langchain_core.messages import AIMessage, BaseMessage
 from gradle_healer.core.schemas import CodePatchPlan, TargetClassContext
 from gradle_healer.core.state import AgentError, AgentErrorCode, AgentStage, TargetLocation
 from gradle_healer.core.validation import PlanIssue, validate_plan_against_context
+from gradle_healer.generation._llm import (
+    MESSAGE_MAX_CHARS,
+    MODEL_OUTPUT_MAX_CHARS,
+    is_truncated,
+    log_token_usage,
+    message_char_count,
+    truncate,
+)
 from gradle_healer.prompts.planner import PROMPT_VERSION, build_planner_messages
 
 logger = logging.getLogger(__name__)
 
-_MESSAGE_MAX_CHARS = 500
-_MODEL_OUTPUT_MAX_CHARS = 20_000
 _MAX_PLAN_ISSUES = 20
-_ELLIPSIS = "…"
-
-
-def _truncate(text: str, max_chars: int) -> str:
-    if len(text) <= max_chars:
-        return text
-    return text[: max_chars - len(_ELLIPSIS)] + _ELLIPSIS
 
 
 def _planner_error(
@@ -37,23 +35,12 @@ def _planner_error(
     return AgentError(
         stage=AgentStage.PLANNER,
         code=code,
-        message=_truncate(message, _MESSAGE_MAX_CHARS),
+        message=truncate(message, MESSAGE_MAX_CHARS),
         plan_issues=plan_issues or [],
         model_output=(
-            _truncate(model_output, _MODEL_OUTPUT_MAX_CHARS) if model_output is not None else None
+            truncate(model_output, MODEL_OUTPUT_MAX_CHARS) if model_output is not None else None
         ),
     )
-
-
-def _message_char_count(messages: list[BaseMessage]) -> int:
-    total = 0
-    for message in messages:
-        content = message.content
-        if isinstance(content, str):
-            total += len(content)
-        else:
-            total += len(str(content))
-    return total
 
 
 def _format_model_output(raw: BaseMessage) -> str:
@@ -65,26 +52,7 @@ def _format_model_output(raw: BaseMessage) -> str:
     text = raw.text
     if text:
         parts.append(text)
-    return _truncate("\n".join(parts), _MODEL_OUTPUT_MAX_CHARS)
-
-
-def _is_truncated(raw: BaseMessage) -> bool:
-    meta = raw.response_metadata
-    if not isinstance(meta, Mapping):
-        return False
-    stop_reason = meta.get("stop_reason")
-    finish_reason = meta.get("finish_reason")
-    return stop_reason == "max_tokens" or finish_reason in ("length", "max_tokens")
-
-
-def _log_token_usage(raw: BaseMessage) -> None:
-    usage: Any = None
-    if isinstance(raw, AIMessage) and raw.usage_metadata is not None:
-        usage = raw.usage_metadata
-    elif isinstance(raw.response_metadata, Mapping):
-        usage = raw.response_metadata.get("usage")
-    if usage is not None:
-        logger.info("Planner token usage (prompt=%s): %s", PROMPT_VERSION, usage)
+    return truncate("\n".join(parts), MODEL_OUTPUT_MAX_CHARS)
 
 
 async def plan_tests(
@@ -97,7 +65,7 @@ async def plan_tests(
     logger.info(
         "Invoking planner (prompt=%s, chars=%d, target=%s)",
         PROMPT_VERSION,
-        _message_char_count(messages),
+        message_char_count(messages),
         context.fully_qualified_name,
     )
 
@@ -120,11 +88,11 @@ async def plan_tests(
             "Structured model response did not include a raw message",
         )
 
-    _log_token_usage(raw)
+    log_token_usage(logger, "Planner", PROMPT_VERSION, raw)
     model_output = _format_model_output(raw)
 
     # 1. Truncation always takes priority over partial/missing tool-call errors.
-    if _is_truncated(raw):
+    if is_truncated(raw):
         return _planner_error(
             AgentErrorCode.OUTPUT_TRUNCATED,
             "Planner output was truncated before completing a valid plan",
