@@ -36,20 +36,39 @@ gradle-healer/
 │   ├── core/
 │   │   ├── schemas.py       # BuildResult, TargetClassContext, CodePatchPlan
 │   │   ├── validation.py    # CodePatchPlan vs TargetClassContext cross-checks
-│   │   ├── state.py         # (Sprint 2) AgentState
-│   │   └── config.py        # (Sprint 2)
+│   │   ├── state.py         # AgentState, AgentError, TargetLocation, GeneratedTest
+│   │   └── config.py        # Settings, load_settings, resolve_chat_model
+│   ├── analysis/
+│   │   ├── _kts.py          # shared tree-sitter-kotlin, confinement & catalog helpers
+│   │   ├── ingestion.py     # target -> TargetLocation (static Gradle DSL + TOML)
+│   │   └── analyzer.py      # target -> TargetClassContext (tree-sitter-kotlin)
+│   ├── generation/
+│   │   ├── _llm.py          # shared truncation, char-count & usage-logging helpers
+│   │   ├── planner.py       # BaseChatModel -> CodePatchPlan
+│   │   └── coder.py         # BaseChatModel -> GeneratedTest (D14/D23 + atomic write)
 │   ├── tools/
 │   │   ├── process_control.py # ProcessController: POSIX process groups / Windows Job Objects
 │   │   ├── gradle_runner.py # async process runner -> RunOutcome
 │   │   ├── log_parser.py    # RunOutcome -> BuildResult (pure)
-│   │   ├── build_check.py   # runner + parser glue
+│   │   ├── build_check.py   # BuildChecker, check_build, verify_tests
 │   │   └── git_helpers.py   # (Sprint 3) targeted rollback
-│   ├── graph/               # (Sprint 2) nodes, routing, graph builder
-│   ├── prompts/             # (Sprint 2) versioned prompt templates
+│   ├── graph/
+│   │   ├── nodes.py         # AgentDeps and thin async nodes
+│   │   ├── routing.py       # route_on_error
+│   │   └── builder.py       # create_checkpointer, create_agent_deps, build_graph, run_agent
+│   ├── prompts/
+│   │   ├── planner.py       # planner-v1 prompt builder
+│   │   └── coder.py         # coder-v1 prompt builder
 │   └── cli.py               # (Sprint 4) Typer entry point
 ├── tests/                   # offline unit tests (fakes/fixtures)
-│   ├── core/
-│   ├── tools/               # sandbox.py, fake_process.py, log_recording.py
+│   ├── conftest.py          # shared sandbox_template and sandbox_project fixtures
+│   ├── analysis/            # ingestion and analyzer tests
+│   ├── core/                # schemas, validation, state, and config tests
+│   ├── fakes/               # ScriptedChatModel, FakeBuildChecker
+│   ├── generation/          # planner and coder tests
+│   ├── graph/               # offline, @pytest.mark.integration, and @pytest.mark.llm tests
+│   ├── prompts/             # planner and coder prompt tests
+│   ├── tools/               # runner, parser, build_check, verifier; sandbox.py, fake_process.py
 │   └── fixtures/logs/       # recorded Gradle stdout/stderr per OS ({linux,macos,windows}/)
 └── evals/
     ├── fixtures/sandbox-jvm/ # Kotlin/JVM Gradle project, green by default
@@ -143,6 +162,7 @@ uv run ruff format .             # format
 uv run mypy src tests            # strict type check
 uv run pytest                    # unit tests (offline)
 uv run pytest -m integration     # tests with real Gradle (JDK 17)
+uv run pytest -m llm             # live LLM + real Gradle end-to-end test (excluded by default)
 GRADLE_HEALER_RECORD_LOGS=1 uv run pytest -m integration  # re-record tests/fixtures/logs
 uv run pre-commit install        # install the git hooks
 uv run pre-commit run --all-files
@@ -165,10 +185,10 @@ uv run pre-commit run --all-files
   - [x] 3-OS CI matrix (`ubuntu-latest`, `macos-latest`, `windows-latest`), gated by `ci-ok`.
   - [x] CI triggers: `push` on `main` plus `pull_request` (unit checks on all PRs; integration on non-draft PRs and `main`).
   - [x] Per-OS Gradle log fixtures (`tests/fixtures/logs/{linux,macos,windows}/`) and `.github/workflows/record-logs.yml`.
-- [ ] **Sprint 2: LangGraph Core.**
-  - [ ] `AgentState`.
-  - [ ] Nodes `analyzer_node` (tree-sitter-kotlin), `planner_node`, `coder_node`, `verifier_node`.
-  - [ ] Linear pipeline: Ingestion → Analyzer → Planner → Coder → Verifier.
+- [x] **Sprint 2: LangGraph Core.**
+  - [x] `AgentState`.
+  - [x] Nodes `ingestion_node`, `analyzer_node` (tree-sitter-kotlin), `planner_node`, `coder_node`, `verifier_node`.
+  - [x] Linear pipeline: Ingestion → Analyzer → Planner → Coder → Verifier.
 - [ ] **Sprint 3: Reflection & Self-Healing.**
   - `reflector_node` with a prompt specialized in Kotlin/MockK errors.
   - Conditional routing on `failure_kind` with `MAX_RETRIES`.

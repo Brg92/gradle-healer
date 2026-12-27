@@ -16,6 +16,7 @@ code and repair them until the real Gradle build passes.
 - [Installation](#installation)
 - [Usage](#usage)
 - [Configuration](#configuration)
+- [Execution model and safety](#execution-model-and-safety)
 - [How it works](#how-it-works)
 - [Known limitations and troubleshooting](#known-limitations-and-troubleshooting)
 - [Contributing](#contributing)
@@ -29,8 +30,10 @@ set of test cases and generate unit tests with MockK, kotlinx-coroutines-test
 and Turbine. It will then run the real build: when compilation or a test
 fails, the build output will be parsed into a short, structured error and fed
 back to the model, which will retry within a bounded budget. When the budget
-runs out, the agent will roll back only the files it touched. Today only the
-build verification layer exists; see [Project status](#project-status).
+runs out, the agent will roll back only the files it touched. The single-pass
+LangGraph test-generation and verification pipeline now runs end to end; the
+self-healing reflection/retry loop and git rollback arrive in Sprint 3. See
+[Project status](#project-status).
 
 It is meant for Android and Kotlin teams that want test coverage on code
 written before tests were a habit, without trusting a model's claim that the
@@ -50,22 +53,27 @@ sprint, and each completed sprint is tagged as a release.
 |---|---|---|
 | 1 | CLI tooling and schemas: Gradle runner, log parser, data contracts | Done (v0.1.0) |
 | 1.5 | Cross-platform: macOS and Windows | Done (v0.2.0) |
-| 2 | LangGraph core: analyzer, planner, coder and verifier nodes | Next |
-| 3 | Reflection and self-healing: reflector, retry routing, git rollback | Planned |
+| 2 | LangGraph core: analyzer, planner, coder and verifier nodes | Done (v0.3.0) |
+| 3 | Reflection and self-healing: reflector, retry routing, git rollback | Next |
 | 4 | Evals, tracing (Langfuse) and packaging (CLI) | Planned |
 
-**Usable today:** the Python library that runs a Gradle task and turns its
-output into structured errors:
+**Usable today:** the Python library for both standalone build verification and
+the single-pass LangGraph test-generation pipeline:
 
+- `create_agent_deps`, `build_graph`, and `run_agent` (`gradle_healer.graph`):
+  run the linear `Ingestion → Analyzer → Planner → Coder → Verifier` pipeline
+  with stop-on-error routing and in-memory checkpointing.
 - `run_gradle` (`gradle_healer.tools.gradle_runner`): runs one task through the
   project's wrapper with a timeout, kills the whole process tree on stall and
   returns the sanitized output.
 - `parse_build` (`gradle_healer.tools.log_parser`): turns that raw output into a
   `BuildResult`, with no I/O.
-- `check_build` (`gradle_healer.tools.build_check`): both steps in one call.
+- `check_build` and `verify_tests` (`gradle_healer.tools.build_check`): run and
+  parse a Gradle verification task in one call.
 
-**Not available yet:** the end-to-end agent (no test generation, no
-self-healing loop) and a command-line interface.
+**Not available yet:** the reflection/retry self-healing loop with git rollback
+(Sprint 3), and Langfuse tracing, container isolation, and a command-line
+interface (Sprint 4).
 
 ## Supported platforms
 
@@ -94,6 +102,43 @@ uv sync
 ```
 
 ## Usage
+
+### End-to-end test generation and verification
+
+Set `ANTHROPIC_API_KEY` (see [Configuration](#configuration)) and run the linear
+pipeline against a Gradle project:
+
+```python
+import asyncio
+import sys
+from pathlib import Path
+
+from gradle_healer.graph import create_agent_deps, run_agent
+
+
+async def main(project_dir: Path) -> None:
+    deps = create_agent_deps()
+    state = await run_agent(
+        project_dir,
+        "core/src/main/kotlin/com/example/sandbox/UserViewModel.kt",
+        deps=deps,
+    )
+    if "error" in state:
+        error = state["error"]
+        print(f"Stopped at {error.stage} ({error.code}): {error.message}")
+        return
+
+    result = state["build_result"]
+    if result.success:
+        print(f"Generated {state['generated_test'].path} and {result.task} passed")
+    else:
+        print(f"Generated {state['generated_test'].path} but build failed: {result.failure_kind}")
+
+
+asyncio.run(main(Path(sys.argv[1])))
+```
+
+### Standalone build verification
 
 Save this as `check.py` to run a test task and print what failed:
 
@@ -178,8 +223,40 @@ data.
 
 ## Configuration
 
-There is nothing to configure yet: every option is a function argument.
-Configuration will arrive with the command-line interface.
+Runtime configuration is loaded by `gradle_healer.core.config.load_settings()`
+and validated before the graph starts:
+
+- `ANTHROPIC_API_KEY` (required): API key for the default Anthropic provider,
+  checked fail-fast in `create_agent_deps()` / `resolve_chat_model()`.
+
+Optional environment variables:
+
+| Variable | Default | Description |
+|---|---|---|
+| `GRADLE_HEALER_MODEL` | `anthropic:claude-sonnet-5-5` | Model identifier in `provider:model-id` format. |
+| `GRADLE_HEALER_MAX_TOKENS` | `8192` | Maximum tokens generated per LLM call (`1` to `200000`). |
+| `GRADLE_HEALER_LLM_TIMEOUT` | `120` | Timeout in seconds for each LLM request (finite, `> 0`). |
+| `GRADLE_HEALER_BUILD_TIMEOUT` | `600` | Timeout in seconds for each Gradle invocation (finite, `> 0`). |
+
+## Execution model and safety
+
+GradleHealer verifies LLM-generated Kotlin test code by executing the target
+project's real Gradle wrapper on the host machine.
+
+Active safeguards:
+
+- Creates at most one new `.kt` file inside the resolved module's `src/test/`
+  directory (never overwrites existing test files or follows symlinks outside
+  the project root).
+- Enforces project-root path confinement in Ingestion, Analyzer, and Coder
+  (rejecting absolute paths, drive prefixes, `..` segments, and symlink escapes).
+- Runs Gradle with `--no-daemon`, an explicit timeout, and process-tree
+  termination on timeout or cancellation.
+
+Because Gradle still compiles and executes generated test code with the current
+user's permissions, run GradleHealer on a **clean git working tree** and use a
+container or VM for untrusted or unattended runs. Built-in container isolation
+is planned for Sprint 4.
 
 ## How it works
 
@@ -201,7 +278,12 @@ Only errors a model can fix (`compile_error`, `test_failure`) go back through
 the Reflector; timeouts and infrastructure failures go straight to the
 fallback.
 
-The Verifier is the part that exists today, in two steps:
+The linear pipeline (`Ingestion → Analyzer → Planner → Coder → Verifier`, with
+stop-on-error conditional routing and an in-memory checkpointer) is implemented
+in `v0.3.0`. The `Reflector` retry loop and `Fallback` git rollback arrive in
+Sprint 3.
+
+The Verifier runs in two steps:
 
 1. `run_gradle` runs `gradlew <task> --console=plain --no-daemon` (`gradlew.bat`
    on Windows) inside an isolated process tree (a POSIX process group on Linux

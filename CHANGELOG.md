@@ -7,6 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+Linear LangGraph pipeline running end to end from target file to real Gradle
+verification (Sprint 2).
+
+### Added
+
+- Pipeline state and error contracts in `core/state.py`: `AgentState`,
+  `AgentStateUpdate`, `AgentStage`, `AgentErrorCode`, `ERROR_CODE_STAGES`,
+  `AgentError`, `TargetLocation`, and `GeneratedTest`.
+- Runtime configuration in `core/config.py`: `ConfigurationError`, `Settings`
+  (`GRADLE_HEALER_MODEL`, `GRADLE_HEALER_MAX_TOKENS`,
+  `GRADLE_HEALER_LLM_TIMEOUT`, `GRADLE_HEALER_BUILD_TIMEOUT`), `load_settings`,
+  and `resolve_chat_model` with fail-fast API key validation (`ANTHROPIC_API_KEY`).
+- Static `tree-sitter-kotlin` and `tomllib` analysis under `analysis/`:
+  - `analysis/ingestion.py`: resolves `target_file` to `TargetLocation`
+    (wrapper check, confinement and symlink escape checks, Windows drive-prefix
+    rejection, `settings.gradle.kts` `include` and `projectDir` overrides,
+    plugin/catalog `ModuleKind` detection including infix/chained `version` and
+    `apply false`, and `test_source_root` precedence).
+  - `analysis/analyzer.py`: extracts `TargetClassContext` (UTF-8 character
+    column syntax-error locations, declaration selection, 20,000-char source
+    excerpt fallback, constructor/member/visibility filtering, unknown-type
+    handling, Flow detection, direct + 1-hop `related_types` including same-file
+    top-level `sealed` subtypes, `existing_test_file`, and `test_libraries`).
+- Versioned prompts under `prompts/`: `planner-v1` (`build_planner_messages`)
+  and `coder-v1` (`build_coder_messages`) with untrusted `<kotlin_source>`
+  framing and library-aware Kotlin/Coroutines/Turbine/MockK rules.
+- LLM-backed stages under `generation/`:
+  - `generation/planner.py`: `plan_tests` using structured output with
+    truncation, malformed tool-call JSON (`invalid_tool_calls`), schema, and
+    cross-check error classification.
+  - `generation/coder.py`: `generate_test_file` with pre-flight path and
+    overwrite safety, closed `kotlin`/`kt` fenced block extraction, D23
+    structural checks (`package`, test class modifiers, backticked public test
+    methods), and atomic exclusive-create UTF-8 LF writes.
+- Verifier interface in `tools/build_check.py`: `BuildChecker` protocol and
+  `verify_tests`, passing `--tests <package>.<test_class_name>` and returning
+  every `BuildResult` outcome as data.
+- LangGraph orchestration under `graph/`: `AgentDeps`, thin async nodes,
+  `route_on_error`, `create_checkpointer` (`InMemorySaver` with explicit
+  `JsonPlusSerializer` msgpack allowlist for all `gradle_healer.core` types and
+  `pathlib` paths), `create_agent_deps`, `build_graph`, and `run_agent`.
+- Offline test doubles under `tests/fakes/` (`ScriptedChatModel`,
+  `tool_call_reply`, `text_reply`, `FakeBuildChecker`, `RecordedBuildCall`,
+  `make_green_build`) and `@pytest.mark.llm` marker (excluded by default and
+  from CI).
+- README documentation for end-to-end usage, configuration environment
+  variables, and execution model / host safety safeguards.
+
+### Changed
+
+- `TargetClassContext` now represents types that cannot be determined from
+  signature syntax alone as `null` (`return_type`/`returns_flow` and
+  `type`/`is_flow` paired).
+- `tools/gradle_runner.py` exports `WRAPPER_NAME` so Ingestion and the runner
+  share a single platform wrapper constant.
+- Shared `sandbox_template` and `sandbox_project` fixtures moved from
+  `tests/tools/conftest.py` to root `tests/conftest.py`.
+- Default pytest `addopts` and CI `checks` job exclude both `integration` and
+  `llm` markers (`-m "not integration and not llm"`).
+
 ## [0.2.0] - 2026-10-17
 
 Cross-platform support for macOS and Windows alongside Linux (Sprint 1.5).
@@ -86,6 +148,7 @@ contracts the agent will be built on (Sprint 1).
   errors.
 - No end-to-end agent and no command-line interface yet.
 
-[Unreleased]: https://github.com/Brg92/gradle-healer/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Brg92/gradle-healer/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Brg92/gradle-healer/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Brg92/gradle-healer/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Brg92/gradle-healer/releases/tag/v0.1.0
