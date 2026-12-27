@@ -5,13 +5,18 @@ Glue between the raw runner (gradle_runner) and the pure interpretation
 """
 
 import asyncio
+import logging
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Protocol
 
-from gradle_healer.core.schemas import BuildResult
+from gradle_healer.core.schemas import BuildResult, CodePatchPlan, TargetClassContext
+from gradle_healer.core.state import TargetLocation
 from gradle_healer.tools.gradle_runner import run_gradle
 from gradle_healer.tools.log_parser import parse_build, validate_target_package
+
+logger = logging.getLogger(__name__)
 
 _SOURCE_SUFFIXES = (".kt", ".java")
 _SKIPPED_DIRS = frozenset({"build", ".gradle"})
@@ -71,3 +76,52 @@ async def check_build(
         target_package=target_package,
         source_index=source_index,
     )
+
+
+# --- BuildChecker & verify_tests ---
+class BuildChecker(Protocol):
+    """Callable protocol for executing and parsing a Gradle verification build."""
+
+    async def __call__(
+        self,
+        project_dir: Path,
+        task: str,
+        *,
+        target_package: str,
+        timeout_seconds: float,
+        extra_args: Sequence[str] = (),
+    ) -> BuildResult: ...
+
+
+async def verify_tests(
+    build: BuildChecker,
+    *,
+    project_dir: Path,
+    target: TargetLocation,
+    context: TargetClassContext,
+    plan: CodePatchPlan,
+    timeout_seconds: float,
+) -> BuildResult:
+    """Run the generated test class through ``build`` and return the BuildResult as data."""
+    test_filter = f"{context.package}.{plan.test_class_name}"
+    logger.info(
+        "Verifying tests (task=%s, test_filter=%s, timeout_seconds=%s)",
+        target.test_task,
+        test_filter,
+        timeout_seconds,
+    )
+    result = await build(
+        project_dir,
+        target.test_task,
+        target_package=context.package,
+        timeout_seconds=timeout_seconds,
+        extra_args=("--tests", test_filter),
+    )
+    logger.info(
+        "Verification finished (task=%s, success=%s, failure_kind=%s, duration_seconds=%.3f)",
+        result.task,
+        result.success,
+        result.failure_kind.value if result.failure_kind is not None else None,
+        result.duration_seconds,
+    )
+    return result
