@@ -54,7 +54,11 @@ def _library_rules(test_libraries: list[TestLibrary]) -> list[str]:
             "- Coroutines: wrap coroutine and Flow tests in `runTest { ... }`. "
             "When the class under test takes a `CoroutineScope` constructor parameter, pass "
             "`this` or `backgroundScope` (or `TestScope(StandardTestDispatcher(testScheduler))`) "
-            "inside `runTest` — never mock `CoroutineScope` with `mockk()`."
+            "inside `runTest` — never mock `CoroutineScope` with `mockk()`. Note that "
+            "`advanceUntilIdle()` does not wait for coroutines launched on `backgroundScope` "
+            "in all cases; prefer `runCurrent()` (to start a pending coroutine before "
+            "cancelling it) and Turbine `awaitItem()`, or pass `this` / a child `TestScope` "
+            "sharing `testScheduler` when asserting `state.value` after `advanceUntilIdle()`."
         )
     if TestLibrary.TURBINE in libs:
         rules.append(

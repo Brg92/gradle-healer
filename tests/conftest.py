@@ -7,7 +7,7 @@ import pytest
 from tests.tools.sandbox import SANDBOX, assert_no_process_mentions
 
 
-# --- Sandbox project for integration tests ---
+# --- Sandbox project for integration and LLM tests ---
 @pytest.fixture(scope="session")
 def sandbox_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     template = tmp_path_factory.mktemp("sandbox-template") / "sandbox-jvm"
