@@ -9,6 +9,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 DEFAULT_MODEL = "anthropic:claude-sonnet-5-5"
+DEFAULT_KIMI_BASE_URL = "https://api.moonshot.ai/anthropic"
 DEFAULT_MAX_TOKENS = 8192
 DEFAULT_LLM_TIMEOUT_SECONDS = 120.0
 DEFAULT_BUILD_TIMEOUT_SECONDS = 600.0
@@ -17,6 +18,7 @@ _ENV_MODEL = "GRADLE_HEALER_MODEL"
 _ENV_MAX_TOKENS = "GRADLE_HEALER_MAX_TOKENS"
 _ENV_LLM_TIMEOUT = "GRADLE_HEALER_LLM_TIMEOUT"
 _ENV_BUILD_TIMEOUT = "GRADLE_HEALER_BUILD_TIMEOUT"
+_ENV_KIMI_BASE_URL = "KIMI_BASE_URL"
 
 
 class ConfigurationError(ValueError):
@@ -26,10 +28,27 @@ class ConfigurationError(ValueError):
 @dataclass(frozen=True, slots=True)
 class _ProviderSpec:
     api_key_env: str
-    factory: Callable[[str, "Settings", str], BaseChatModel]
+    factory: Callable[[str, "Settings", str, Mapping[str, str]], BaseChatModel]
 
 
-def _build_anthropic_model(model_id: str, settings: "Settings", api_key: str) -> BaseChatModel:
+def _validate_base_url(env_name: str, raw: str) -> str:
+    url = raw.strip()
+    if not url:
+        raise ConfigurationError(f"{env_name} must not be blank")
+    if any(char.isspace() for char in url):
+        raise ConfigurationError(f"{env_name} must not contain whitespace, got {raw!r}")
+    if not url.startswith(("https://", "http://")):
+        raise ConfigurationError(f"{env_name} must start with 'https://' or 'http://', got {raw!r}")
+    return url
+
+
+def _build_anthropic_model(
+    model_id: str,
+    settings: "Settings",
+    api_key: str,
+    environ: Mapping[str, str],
+) -> BaseChatModel:
+    _ = environ
     from langchain_anthropic import ChatAnthropic
     from pydantic import SecretStr
 
@@ -42,8 +61,33 @@ def _build_anthropic_model(model_id: str, settings: "Settings", api_key: str) ->
     )
 
 
+def _build_kimi_model(
+    model_id: str,
+    settings: "Settings",
+    api_key: str,
+    environ: Mapping[str, str],
+) -> BaseChatModel:
+    if _ENV_KIMI_BASE_URL in environ:
+        base_url = _validate_base_url(_ENV_KIMI_BASE_URL, environ[_ENV_KIMI_BASE_URL])
+    else:
+        base_url = DEFAULT_KIMI_BASE_URL
+
+    from langchain_anthropic import ChatAnthropic
+    from pydantic import SecretStr
+
+    return ChatAnthropic(
+        model=model_id,
+        max_tokens=settings.max_tokens,
+        timeout=settings.llm_timeout_seconds,
+        stop=None,
+        api_key=SecretStr(api_key),
+        base_url=base_url,
+    )
+
+
 _PROVIDERS: dict[str, _ProviderSpec] = {
     "anthropic": _ProviderSpec(api_key_env="ANTHROPIC_API_KEY", factory=_build_anthropic_model),
+    "kimi": _ProviderSpec(api_key_env="KIMI_API_KEY", factory=_build_kimi_model),
 }
 
 
@@ -176,4 +220,4 @@ def resolve_chat_model(
             f"Missing or blank API key environment variable {spec.api_key_env!r} "
             f"for provider {provider!r}"
         )
-    return spec.factory(model_id, settings, api_key)
+    return spec.factory(model_id, settings, api_key, env)

@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from gradle_healer.core.config import (
     DEFAULT_BUILD_TIMEOUT_SECONDS,
+    DEFAULT_KIMI_BASE_URL,
     DEFAULT_LLM_TIMEOUT_SECONDS,
     DEFAULT_MAX_TOKENS,
     DEFAULT_MODEL,
@@ -95,7 +96,7 @@ def test_load_settings_rejects_invalid_numeric_values(env_name: str, bad_value: 
 
 def test_resolve_chat_model_unknown_provider() -> None:
     settings = Settings(model="unknown:some-model")
-    with pytest.raises(ConfigurationError, match="anthropic"):
+    with pytest.raises(ConfigurationError, match=r"anthropic.*kimi"):
         resolve_chat_model(settings, {})
 
 
@@ -118,3 +119,57 @@ def test_resolve_chat_model_anthropic_offline() -> None:
     assert model.model == "claude-sonnet-5-5"
     assert model.max_tokens == 4096
     assert model.default_request_timeout == 90.0
+
+
+def test_resolve_chat_model_kimi_default_base_url_offline() -> None:
+    settings = Settings(
+        model="kimi:kimi-k3",
+        max_tokens=4096,
+        llm_timeout_seconds=75.0,
+    )
+    model = resolve_chat_model(settings, {"KIMI_API_KEY": "sk-kimi-test"})
+    assert isinstance(model, BaseChatModel)
+    assert isinstance(model, ChatAnthropic)
+    assert model.model == "kimi-k3"
+    assert model.anthropic_api_url == DEFAULT_KIMI_BASE_URL == "https://api.moonshot.ai/anthropic"
+    assert model.max_tokens == 4096
+    assert model.default_request_timeout == 75.0
+
+
+def test_resolve_chat_model_kimi_custom_base_url_offline() -> None:
+    settings = Settings(model="kimi:kimi-k3.1-pro")
+    model = resolve_chat_model(
+        settings,
+        {
+            "KIMI_API_KEY": "sk-kimi-test",
+            "KIMI_BASE_URL": "https://api.moonshot.cn/anthropic",
+        },
+    )
+    assert isinstance(model, ChatAnthropic)
+    assert model.model == "kimi-k3.1-pro"
+    assert model.anthropic_api_url == "https://api.moonshot.cn/anthropic"
+
+
+@pytest.mark.parametrize("environ", [{}, {"KIMI_API_KEY": ""}, {"KIMI_API_KEY": "   "}])
+def test_resolve_chat_model_kimi_missing_or_blank_api_key(environ: dict[str, str]) -> None:
+    settings = Settings(model="kimi:kimi-k3")
+    with pytest.raises(ConfigurationError, match="KIMI_API_KEY"):
+        resolve_chat_model(settings, environ)
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "",
+        "   ",
+        "ftp://api.moonshot.ai",
+        "https://bad url",
+    ],
+)
+def test_resolve_chat_model_kimi_rejects_malformed_base_url(bad_url: str) -> None:
+    settings = Settings(model="kimi:kimi-k3")
+    with pytest.raises(ConfigurationError, match="KIMI_BASE_URL"):
+        resolve_chat_model(
+            settings,
+            {"KIMI_API_KEY": "sk-kimi-test", "KIMI_BASE_URL": bad_url},
+        )

@@ -105,8 +105,9 @@ uv sync
 
 ### End-to-end test generation and verification
 
-Set `ANTHROPIC_API_KEY` (see [Configuration](#configuration)) and run the linear
-pipeline against a Gradle project:
+Set the configured provider's API key (`ANTHROPIC_API_KEY` for `anthropic:...`,
+or `KIMI_API_KEY` for `kimi:...`; see [Configuration](#configuration)) and run
+the linear pipeline against a Gradle project:
 
 ```python
 import asyncio
@@ -226,8 +227,14 @@ data.
 Runtime configuration is loaded by `gradle_healer.core.config.load_settings()`
 and validated before the graph starts:
 
-- `ANTHROPIC_API_KEY` (required): API key for the default Anthropic provider,
-  checked fail-fast in `create_agent_deps()` / `resolve_chat_model()`.
+Supported providers (checked fail-fast in `create_agent_deps()` /
+`resolve_chat_model()`):
+
+- `anthropic:<model-id>` (default `anthropic:claude-sonnet-5-5`): requires
+  `ANTHROPIC_API_KEY`.
+- `kimi:<model-id>` (e.g. `kimi:kimi-k3` or `kimi:kimi-k3.1-pro`, via Moonshot
+  AI's Anthropic-compatible endpoint): requires `KIMI_API_KEY`, with optional
+  `KIMI_BASE_URL` (default `https://api.moonshot.ai/anthropic`).
 
 Optional environment variables:
 
@@ -237,6 +244,7 @@ Optional environment variables:
 | `GRADLE_HEALER_MAX_TOKENS` | `8192` | Maximum tokens generated per LLM call (`1` to `200000`). |
 | `GRADLE_HEALER_LLM_TIMEOUT` | `120` | Timeout in seconds for each LLM request (finite, `> 0`). |
 | `GRADLE_HEALER_BUILD_TIMEOUT` | `600` | Timeout in seconds for each Gradle invocation (finite, `> 0`). |
+| `KIMI_BASE_URL` | `https://api.moonshot.ai/anthropic` | Optional Anthropic-compatible endpoint URL for the `kimi` provider. |
 
 ## Execution model and safety
 
