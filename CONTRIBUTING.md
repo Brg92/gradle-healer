@@ -23,13 +23,16 @@ uv run ruff format .                                       # format
 uv run mypy src tests                                      # strict type check
 uv run pytest                                              # offline unit tests
 uv run pytest -m integration                               # real Gradle on the sandbox (JDK 17)
+uv run pytest -m llm                                       # live LLM + real Gradle (needs ANTHROPIC_API_KEY, GEMINI_API_KEY, or KIMI_API_KEY)
 GRADLE_HEALER_RECORD_LOGS=1 uv run pytest -m integration   # re-record tests/fixtures/logs
 uv run pre-commit run --all-files                          # every hook once
 ```
 
 Unit tests run offline, with fakes and recorded fixtures: no real LLM and no
-real Gradle. Tests that run Gradle are marked `@pytest.mark.integration` and are
-excluded from the default run. A cold sandbox build takes about three minutes.
+real Gradle. Tests that run Gradle are marked `@pytest.mark.integration` and
+tests that call a live LLM provider are marked `@pytest.mark.llm`; both are
+excluded from the default run and `@pytest.mark.llm` is excluded from CI. A cold
+sandbox build takes about three minutes.
 
 ## Project layout
 
@@ -44,13 +47,21 @@ gradle-healer/
 │   ├── ci.yml                # 3-OS checks on PRs and main; integration on non-draft PRs and main; ci-ok gate
 │   └── record-logs.yml       # on-demand 3-OS Gradle log fixture recorder
 ├── src/gradle_healer/
-│   ├── core/                 # schemas.py, validation.py
+│   ├── core/                 # schemas.py, validation.py, state.py, config.py
+│   ├── analysis/             # _kts.py, ingestion.py, analyzer.py
+│   ├── generation/           # _llm.py, planner.py, coder.py
 │   ├── tools/                # process_control.py, gradle_runner.py, log_parser.py, build_check.py
-│   ├── graph/                # Sprint 2
-│   └── prompts/              # Sprint 2
+│   ├── graph/                # nodes.py, routing.py, builder.py
+│   └── prompts/              # planner.py, coder.py
 ├── tests/
-│   ├── core/                 # schema and validation tests
-│   ├── tools/                # runner, parser, build_check; sandbox.py, fake_process.py, log_recording.py
+│   ├── conftest.py           # shared sandbox fixtures
+│   ├── analysis/             # ingestion and analyzer tests
+│   ├── core/                 # schemas, validation, state, and config tests
+│   ├── fakes/                # ScriptedChatModel, FakeBuildChecker
+│   ├── generation/           # planner and coder tests
+│   ├── graph/                # offline, integration, and live-LLM graph tests
+│   ├── prompts/              # planner and coder prompt tests
+│   ├── tools/                # runner, parser, build_check, verifier; sandbox.py, fake_process.py
 │   └── fixtures/logs/        # recorded Gradle stdout/stderr per OS ({linux,macos,windows}/)
 └── evals/fixtures/
     ├── sandbox-jvm/          # Kotlin/JVM Gradle project, green by default

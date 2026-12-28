@@ -72,23 +72,23 @@ def _base_type(type_name: str) -> str:
 
 # Module directory: everything before the first 'src/<source_set>/' pair, '' for the
 # root project. Independent of the module path, so a custom projectDir works too.
-# Both paths were checked by _validate_source_path, so the pair always exists.
-def _module_dir(path: str, source_set: Literal["main", "test"]) -> str:
+# Both paths were checked by validate_source_path, so the pair always exists.
+def module_dir(path: str, source_set: Literal["main", "test"]) -> str:
     parts = path.split("/")
     index = next(i for i in range(len(parts) - 2) if parts[i : i + 2] == ["src", source_set])
     return "/".join(parts[:index])
 
 
-def _describe_dir(module_dir: str) -> str:
-    return repr(module_dir) if module_dir else "the project root"
+def describe_dir(directory: str) -> str:
+    return repr(directory) if directory else "the project root"
 
 
 def _uses_coroutines(member: str, context: TargetClassContext) -> bool:
-    # Overload-aware: any overload that is suspend or returns a Flow counts.
+    # Overload-aware: any overload that is suspend or explicitly returns a Flow counts.
     return any(
-        function.name == member and (function.is_suspend or function.returns_flow)
+        function.name == member and (function.is_suspend or function.returns_flow is True)
         for function in context.functions
-    ) or any(prop.name == member and prop.is_flow for prop in context.state_properties)
+    ) or any(prop.name == member and prop.is_flow is True for prop in context.state_properties)
 
 
 # --- validate_plan_against_context ---
@@ -124,15 +124,15 @@ def validate_plan_against_context(
                 "choose a new file name",
             )
         )
-    expected_dir = _module_dir(context.source_file, "main")
-    found_dir = _module_dir(plan.test_file, "test")
+    expected_dir = module_dir(context.source_file, "main")
+    found_dir = module_dir(plan.test_file, "test")
     if found_dir != expected_dir:
         issues.append(
             _issue(
                 PlanIssueCode.WRONG_MODULE,
                 "test_file",
                 f"test_file must be in the module of the class under test: expected "
-                f"{_describe_dir(expected_dir)}, found {_describe_dir(found_dir)}",
+                f"{describe_dir(expected_dir)}, found {describe_dir(found_dir)}",
             )
         )
     package_dirs = context.package.split(".")

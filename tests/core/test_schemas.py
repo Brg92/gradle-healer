@@ -9,6 +9,8 @@ from gradle_healer.core.schemas import (
     CompilationError,
     FailedTestError,
     FailureKind,
+    FunctionSignature,
+    PropertySignature,
     SourceLocation,
 )
 
@@ -347,3 +349,86 @@ def test_compile_error_without_extracted_errors_is_valid() -> None:
     result = BuildResult.model_validate(_base(failure_kind="compile_error"))
 
     assert result.errors == []
+
+
+# --- D17: FunctionSignature and PropertySignature unknown types ---
+
+
+@pytest.mark.parametrize(
+    ("return_type", "returns_flow", "valid"),
+    [
+        ("Unit", False, True),
+        (None, None, True),
+        ("Unit", None, False),
+        (None, False, False),
+    ],
+    ids=["both-set", "both-none", "type-only", "flow-only"],
+)
+def test_function_signature_return_type_and_returns_flow_invariant(
+    return_type: str | None, returns_flow: bool | None, valid: bool
+) -> None:
+    if valid:
+        sig = FunctionSignature(
+            name="load",
+            parameters=[],
+            return_type=return_type,
+            is_suspend=False,
+            returns_flow=returns_flow,
+        )
+        assert (sig.return_type, sig.returns_flow) == (return_type, returns_flow)
+    else:
+        with pytest.raises(
+            ValidationError, match="return_type and returns_flow must be both set or both None"
+        ):
+            FunctionSignature(
+                name="load",
+                parameters=[],
+                return_type=return_type,
+                is_suspend=False,
+                returns_flow=returns_flow,
+            )
+
+
+@pytest.mark.parametrize(
+    ("prop_type", "is_flow", "valid"),
+    [
+        ("StateFlow<UiState>", True, True),
+        (None, None, True),
+        ("StateFlow<UiState>", None, False),
+        (None, False, False),
+    ],
+    ids=["both-set", "both-none", "type-only", "flow-only"],
+)
+def test_property_signature_type_and_is_flow_invariant(
+    prop_type: str | None, is_flow: bool | None, valid: bool
+) -> None:
+    if valid:
+        prop = PropertySignature(name="state", type=prop_type, is_flow=is_flow)
+        assert (prop.type, prop.is_flow) == (prop_type, is_flow)
+    else:
+        with pytest.raises(ValidationError, match="type and is_flow must be both set or both None"):
+            PropertySignature(name="state", type=prop_type, is_flow=is_flow)
+
+
+def test_unknown_type_json_round_trip() -> None:
+    fn = FunctionSignature(
+        name="load", parameters=[], return_type=None, is_suspend=False, returns_flow=None
+    )
+    prop = PropertySignature(name="state", type=None, is_flow=None)
+
+    assert FunctionSignature.model_validate_json(fn.model_dump_json()) == fn
+    assert PropertySignature.model_validate_json(prop.model_dump_json()) == prop
+
+
+@pytest.mark.parametrize("bad_type", ["", "T" * 201], ids=["empty", "too-long"])
+def test_signature_type_length_constraints_when_set(bad_type: str) -> None:
+    with pytest.raises(ValidationError):
+        FunctionSignature(
+            name="load",
+            parameters=[],
+            return_type=bad_type,
+            is_suspend=False,
+            returns_flow=False,
+        )
+    with pytest.raises(ValidationError):
+        PropertySignature(name="state", type=bad_type, is_flow=False)

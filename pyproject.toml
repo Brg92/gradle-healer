@@ -1,6 +1,6 @@
 [project]
 name = "gradle-healer"
-version = "0.2.0"
+version = "0.3.0"
 description = "Autonomous LangGraph agent that generates and self-heals Kotlin/Android unit tests verified via Gradle"
 readme = "README.md"
 license = "Apache-2.0"
@@ -10,7 +10,13 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "langchain-anthropic>=1.7.6",
+    "langchain-core>=1.6.12",
+    "langchain-google-genai>=4.6.1",
+    "langgraph>=1.2.16",
     "pydantic>=2",
+    "tree-sitter>=0.26.0",
+    "tree-sitter-kotlin>=1.1.0",
 ]
 
 [build-system]
@@ -50,5 +56,8 @@ strict = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-markers = ["integration: tests that run real Gradle builds (excluded by default)"]
-addopts = "-m 'not integration'"
+markers = [
+    "integration: tests that run real Gradle builds (excluded by default)",
+    "llm: tests that call a real LLM provider and real Gradle (excluded by default)",
+]
+addopts = "-m 'not integration and not llm'"

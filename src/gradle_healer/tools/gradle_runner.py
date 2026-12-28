@@ -34,7 +34,7 @@ _TASK_PATH = re.compile(GRADLE_TASK_PATH_PATTERN)
 # Rejects spaces, quotes, and cmd.exe / shell metacharacters (% ! ^ & | < > " ( ))
 # while allowing Gradle flags, test filters (*, $), comma lists, and @argfiles.
 _SAFE_EXTRA_ARG = re.compile(r"^[A-Za-z0-9_./:=+*$,@-]+$")
-_WRAPPER_NAME = "gradlew.bat" if sys.platform == "win32" else "gradlew"
+WRAPPER_NAME = "gradlew.bat" if sys.platform == "win32" else "gradlew"
 
 # ESC followed by one of:
 #   [ params intermediates final  -> CSI (colors, cursor movement, line erase)
@@ -387,14 +387,14 @@ async def run_gradle(
     _validate_limits(timeout_seconds, max_output_bytes)
     _validate_extra_args(extra_args)
 
-    gradlew = project_dir / _WRAPPER_NAME
+    gradlew = project_dir / WRAPPER_NAME
     command = (str(gradlew), task, "--console=plain", "--no-daemon", *extra_args)
     if not await asyncio.to_thread(gradlew.is_file):
         return RunOutcome(
             command=command,
             exit_code=None,
             timed_out=False,
-            launch_error=f"{_WRAPPER_NAME} not found in project directory",
+            launch_error=f"{WRAPPER_NAME} not found in project directory",
             duration_seconds=0.0,
             stdout="",
             stderr="",
