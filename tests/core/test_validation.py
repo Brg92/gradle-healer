@@ -289,6 +289,30 @@ def test_mock_must_not_match_another_name_partially() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("declared", "mock"),
+    [
+        ("@JvmSuppressWildcards GetUserUseCase", "GetUserUseCase"),
+        ("com.example.domain.UserRepository", "UserRepository"),
+        ("com.example.domain.UserRepository", "com.example.domain.UserRepository"),
+    ],
+)
+def test_mock_matches_annotated_and_qualified_param_types(declared: str, mock: str) -> None:
+    context = context_data(constructor_params=[{"name": "dep", "type": declared}])
+    plan = plan_data(test_cases=[case_data(mocks=[mock], uses_turbine=False)])
+
+    assert _validate(plan, context) == []
+
+
+def test_mock_rejects_mismatched_qualified_name_for_unqualified_param() -> None:
+    context = context_data(constructor_params=[{"name": "getUser", "type": "GetUserUseCase"}])
+    plan = plan_data(test_cases=[case_data(mocks=["com.wrong.GetUserUseCase"], uses_turbine=False)])
+
+    assert _codes(_validate(plan, context)) == [
+        (PlanIssueCode.UNKNOWN_MOCK, "test_cases[0].mocks[0]")
+    ]
+
+
 # --- Multiple issues ---
 
 

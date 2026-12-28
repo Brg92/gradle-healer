@@ -8,6 +8,11 @@ from tree_sitter import Language, Node, Parser
 from tree_sitter_kotlin import language as kotlin_language
 
 _KOTLIN_LANGUAGE = Language(kotlin_language())
+COMMENT_NODE_TYPES = frozenset({"line_comment", "block_comment"})
+
+
+def non_comment_children(node: Node) -> list[Node]:
+    return [child for child in node.children if child.type not in COMMENT_NODE_TYPES]
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +65,8 @@ def extract_plain_string(node: Node, source: bytes) -> str | None:
 def call_name(call_node: Node, source: bytes) -> str | None:
     if call_node.type != "call_expression":
         return None
-    callee = call_node.children[0] if call_node.children else None
+    children = non_comment_children(call_node)
+    callee = children[0] if children else None
     if callee is None or callee.type != "identifier":
         return None
     return node_text(callee, source)
@@ -86,15 +92,15 @@ def single_string_arg(call_node: Node, source: bytes) -> str | None:
     args = value_arguments(call_node)
     if len(args) != 1:
         return None
-    arg = args[0]
-    if len(arg.children) != 1:
+    children = non_comment_children(args[0])
+    if len(children) != 1:
         return None
-    return extract_plain_string(arg.children[0], source)
+    return extract_plain_string(children[0], source)
 
 
 def named_string_arg(call_node: Node, source: bytes, name: str) -> str | None:
     for arg in value_arguments(call_node):
-        children = arg.children
+        children = non_comment_children(arg)
         if (
             len(children) == 3
             and children[0].type == "identifier"
@@ -108,10 +114,11 @@ def named_string_arg(call_node: Node, source: bytes, name: str) -> str | None:
 def extract_navigation_chain(node: Node, source: bytes) -> str | None:
     if node.type == "identifier":
         return node_text(node, source)
-    if node.type == "navigation_expression" and len(node.children) >= 3:
-        head = extract_navigation_chain(node.children[0], source)
-        member = node.children[2]
-        if head is not None and node.children[1].type == "." and member.type == "identifier":
+    children = non_comment_children(node)
+    if node.type == "navigation_expression" and len(children) >= 3:
+        head = extract_navigation_chain(children[0], source)
+        member = children[2]
+        if head is not None and children[1].type == "." and member.type == "identifier":
             return f"{head}.{node_text(member, source)}"
     return None
 

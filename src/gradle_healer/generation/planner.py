@@ -99,6 +99,18 @@ async def plan_tests(
             model_output=model_output,
         )
 
+    # 1b. Empty response (no tool call and no text) is NO_PLAN even if a
+    # json_schema output parser populated parsing_error on empty content.
+    has_tool_activity = isinstance(raw, AIMessage) and bool(
+        raw.tool_calls or raw.invalid_tool_calls
+    )
+    if not has_tool_activity and not raw.text.strip():
+        return _planner_error(
+            AgentErrorCode.NO_PLAN,
+            "Planner response was empty and did not contain a CodePatchPlan",
+            model_output=model_output,
+        )
+
     # 2. Schema validation, parse error, or malformed tool-call JSON.
     if parsing_error is not None:
         return _planner_error(

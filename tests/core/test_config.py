@@ -1,5 +1,7 @@
 """Offline unit tests for gradle_healer.core.config."""
 
+import warnings
+
 import pytest
 from langchain_anthropic import ChatAnthropic
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -9,6 +11,7 @@ from pydantic import ValidationError
 from gradle_healer.core.config import (
     DEFAULT_BUILD_TIMEOUT_SECONDS,
     DEFAULT_KIMI_BASE_URL,
+    DEFAULT_LLM_MAX_RETRIES,
     DEFAULT_LLM_TIMEOUT_SECONDS,
     DEFAULT_MAX_TOKENS,
     DEFAULT_MODEL,
@@ -17,6 +20,7 @@ from gradle_healer.core.config import (
     load_settings,
     resolve_chat_model,
 )
+from gradle_healer.core.schemas import CodePatchPlan
 
 
 def test_load_settings_defaults() -> None:
@@ -120,6 +124,12 @@ def test_resolve_chat_model_anthropic_offline() -> None:
     assert model.model == "claude-sonnet-5-5"
     assert model.max_tokens == 4096
     assert model.default_request_timeout == 90.0
+    assert model.max_retries == DEFAULT_LLM_MAX_RETRIES == 2
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        model.with_structured_output(CodePatchPlan, include_raw=True)
+    assert caught == []
 
 
 def test_resolve_chat_model_gemini_offline() -> None:
@@ -134,6 +144,7 @@ def test_resolve_chat_model_gemini_offline() -> None:
     assert model.model == "gemini-helium"
     assert model.max_output_tokens == 4096
     assert model.timeout == 90.0
+    assert model.max_retries == DEFAULT_LLM_MAX_RETRIES == 2
 
 
 @pytest.mark.parametrize("environ", [{}, {"GEMINI_API_KEY": ""}, {"GEMINI_API_KEY": "   "}])
@@ -156,6 +167,7 @@ def test_resolve_chat_model_kimi_default_base_url_offline() -> None:
     assert model.anthropic_api_url == DEFAULT_KIMI_BASE_URL == "https://api.moonshot.ai/anthropic"
     assert model.max_tokens == 4096
     assert model.default_request_timeout == 75.0
+    assert model.max_retries == DEFAULT_LLM_MAX_RETRIES == 2
 
 
 def test_resolve_chat_model_kimi_custom_base_url_offline() -> None:

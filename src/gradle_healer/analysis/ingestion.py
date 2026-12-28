@@ -21,6 +21,7 @@ from gradle_healer.analysis._kts import (
     load_version_catalog,
     named_string_arg,
     node_text,
+    non_comment_children,
     normalize_catalog_key,
     parse_kotlin,
     single_string_arg,
@@ -93,9 +94,10 @@ def _parse_project_dir_override(assignment_node: Node, source: bytes) -> _Projec
     right = assignment_node.child_by_field_name("right")
     if left is None or right is None:
         return None
-    if left.type != "navigation_expression" or len(left.children) < 3:
+    left_children = non_comment_children(left)
+    if left.type != "navigation_expression" or len(left_children) < 3:
         return None
-    project_call, dot, member = left.children[0], left.children[1], left.children[2]
+    project_call, dot, member = left_children[0], left_children[1], left_children[2]
     if dot.type != "." or member.type != "identifier" or node_text(member, source) != "projectDir":
         return None
     if call_name(project_call, source) != "project":
@@ -129,9 +131,10 @@ def _parse_settings_modules(settings_file: Path) -> dict[str, str]:
     for child in root.children:
         if child.type == "call_expression" and call_name(child, source) == "include":
             for arg in value_arguments(child):
-                if len(arg.children) != 1:
+                arg_children = non_comment_children(arg)
+                if len(arg_children) != 1:
                     continue
-                raw = extract_plain_string(arg.children[0], source)
+                raw = extract_plain_string(arg_children[0], source)
                 if raw is None:
                     continue
                 module_path = _normalize_module_path(raw)
@@ -159,8 +162,9 @@ def _unwrap_plugin_call(stmt: Node, source: bytes) -> Node | None:
     """
     current = stmt
     while True:
-        if current.type == "infix_expression" and len(current.children) == 3:
-            lhs, op, rhs = current.children
+        current_children = non_comment_children(current)
+        if current.type == "infix_expression" and len(current_children) == 3:
+            lhs, op, rhs = current_children
             if op.type != "identifier":
                 return None
             op_name = node_text(op, source)
@@ -174,10 +178,11 @@ def _unwrap_plugin_call(stmt: Node, source: bytes) -> Node | None:
                 continue
             return None
 
-        if current.type == "call_expression" and current.children:
-            callee = current.children[0]
-            if callee.type == "navigation_expression" and len(callee.children) >= 3:
-                receiver, dot, member = callee.children[0], callee.children[1], callee.children[2]
+        if current.type == "call_expression" and current_children:
+            callee = current_children[0]
+            callee_children = non_comment_children(callee)
+            if callee.type == "navigation_expression" and len(callee_children) >= 3:
+                receiver, dot, member = callee_children[0], callee_children[1], callee_children[2]
                 if dot.type == "." and member.type == "identifier":
                     member_name = node_text(member, source)
                     if member_name == "version":
@@ -185,9 +190,12 @@ def _unwrap_plugin_call(stmt: Node, source: bytes) -> Node | None:
                         continue
                     if member_name == "apply":
                         args = value_arguments(current)
-                        if len(args) != 1 or len(args[0].children) != 1:
+                        if len(args) != 1:
                             return None
-                        if node_text(args[0].children[0], source) != "true":
+                        arg_children = non_comment_children(args[0])
+                        if len(arg_children) != 1:
+                            return None
+                        if node_text(arg_children[0], source) != "true":
                             return None
                         current = receiver
                         continue

@@ -21,6 +21,7 @@ from gradle_healer.analysis._kts import (
     load_version_catalog,
     named_string_arg,
     node_text,
+    non_comment_children,
     normalize_catalog_key,
     parse_kotlin,
     single_string_arg,
@@ -330,7 +331,7 @@ def _build_source_excerpt(root: Node, source: bytes, target_node: Node) -> str:
 
 def _node_type_after_colon(node: Node, source: bytes) -> str | None:
     seen_colon = False
-    for child in node.children:
+    for child in non_comment_children(node):
         if child.type == ":":
             seen_colon = True
             continue
@@ -449,7 +450,7 @@ def _extract_return_type(func_node: Node, source: bytes) -> _ReturnTypeInfo:
     body_node: Node | None = None
     return_type: str | None = None
 
-    for child in func_node.children:
+    for child in non_comment_children(func_node):
         if child.type == "function_value_parameters":
             seen_params = True
             continue
@@ -810,7 +811,11 @@ def _public_type_texts_from_indexed(entry: _IndexedType) -> list[str]:
                 ret_info = _extract_return_type(child, source)
                 if ret_info.return_type is not None:
                     texts.append(ret_info.return_type)
-            elif child.type == "class_declaration" and "sealed" in mods:
+            elif (
+                child.type == "class_declaration"
+                and "sealed" in mods
+                and not _is_non_public_member(_modifiers(child, source))
+            ):
                 sub_ctor = next(
                     (c for c in child.children if c.type == "primary_constructor"), None
                 )
@@ -820,7 +825,9 @@ def _public_type_texts_from_indexed(entry: _IndexedType) -> list[str]:
                     )
                     if sub_params is not None:
                         for cp in sub_params.children:
-                            if cp.type == "class_parameter":
+                            if cp.type == "class_parameter" and not _is_non_public_member(
+                                _modifiers(cp, source)
+                            ):
                                 t = _node_type_after_colon(cp, source)
                                 if t is not None:
                                     texts.append(t)

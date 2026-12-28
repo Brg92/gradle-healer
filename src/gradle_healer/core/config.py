@@ -4,13 +4,17 @@ import math
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import Any, Literal
 
+from langchain_core.language_models.base import LanguageModelInput
 from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.runnables import Runnable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 DEFAULT_MODEL = "anthropic:claude-sonnet-5-5"
 DEFAULT_KIMI_BASE_URL = "https://api.moonshot.ai/anthropic"
 DEFAULT_MAX_TOKENS = 8192
+DEFAULT_LLM_MAX_RETRIES = 2
 DEFAULT_LLM_TIMEOUT_SECONDS = 120.0
 DEFAULT_BUILD_TIMEOUT_SECONDS = 600.0
 
@@ -52,10 +56,29 @@ def _build_anthropic_model(
     from langchain_anthropic import ChatAnthropic
     from pydantic import SecretStr
 
-    return ChatAnthropic(
+    class _AnthropicChatModel(ChatAnthropic):
+        """ChatAnthropic wrapper defaulting structured output to native ``json_schema``."""
+
+        def with_structured_output(
+            self,
+            schema: dict[str, Any] | type,
+            *,
+            include_raw: bool = False,
+            method: Literal["function_calling", "json_schema"] = "json_schema",
+            **kwargs: Any,
+        ) -> Runnable[LanguageModelInput, dict[str, Any] | BaseModel]:
+            return super().with_structured_output(
+                schema,
+                include_raw=include_raw,
+                method=method,
+                **kwargs,
+            )
+
+    return _AnthropicChatModel(
         model=model_id,
         max_tokens=settings.max_tokens,
         timeout=settings.llm_timeout_seconds,
+        max_retries=DEFAULT_LLM_MAX_RETRIES,
         stop=None,
         api_key=SecretStr(api_key),
     )
@@ -79,6 +102,7 @@ def _build_kimi_model(
         model=model_id,
         max_tokens=settings.max_tokens,
         timeout=settings.llm_timeout_seconds,
+        max_retries=DEFAULT_LLM_MAX_RETRIES,
         stop=None,
         api_key=SecretStr(api_key),
         base_url=base_url,
@@ -99,6 +123,7 @@ def _build_gemini_model(
         model=model_id,
         max_output_tokens=settings.max_tokens,
         timeout=settings.llm_timeout_seconds,
+        max_retries=DEFAULT_LLM_MAX_RETRIES,
         google_api_key=SecretStr(api_key),
     )
 
