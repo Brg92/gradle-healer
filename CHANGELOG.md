@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-28
+
+Sprint 2 hardening patch.
+
+### Fixed
+
+- `core/config.py`: exported `DEFAULT_LLM_MAX_RETRIES = 2` and applied it
+  consistently across `"anthropic"`, `"gemini"`, and `"kimi"` providers
+  (matching retry budgets instead of `ChatGoogleGenerativeAI`'s default of 6).
+- `core/config.py`: wrapped `"anthropic"` with an internal
+  `_AnthropicChatModel` subclass that defaults `with_structured_output` to
+  native `method="json_schema"` (avoiding `UserWarning` and unforced tool
+  calls), while keeping `"kimi"` on `method="function_calling"`.
+- `generation/planner.py`: classified empty responses (no tool activity and
+  blank text) as `AgentErrorCode.NO_PLAN` even when a `json_schema` output
+  parser populates `parsing_error`.
+- `generation/coder.py`: required planned test methods in D23 verification to
+  carry a `@Test` annotation (including qualified and constructor-call forms
+  such as `@org.junit.Test(timeout = 100L)` and `@org.junit.jupiter.api.Test`).
+- `analysis/_kts.py`, `analysis/ingestion.py`, and `analysis/analyzer.py`:
+  ignored inline `line_comment` / `block_comment` nodes when traversing
+  `tree-sitter-kotlin` AST children (preserving type extraction,
+  `is_flow`/`returns_flow`, and `related_types` with inline comments).
+- `analysis/analyzer.py`: excluded `private`/`protected` nested `sealed`
+  subtypes and their non-public constructor parameters from 1-hop
+  `related_types` expansion.
+- `core/validation.py`: stripped leading Kotlin type annotations in `_base_type`
+  and accepted simple names for qualified constructor parameter types without
+  weakening mismatched qualified mock checks.
+
 ## [0.3.0] - 2026-12-27
 
 Linear LangGraph pipeline running end to end from target file to real Gradle
@@ -152,7 +182,8 @@ contracts the agent will be built on (Sprint 1).
   errors.
 - No end-to-end agent and no command-line interface yet.
 
-[Unreleased]: https://github.com/Brg92/gradle-healer/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Brg92/gradle-healer/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/Brg92/gradle-healer/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Brg92/gradle-healer/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Brg92/gradle-healer/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Brg92/gradle-healer/releases/tag/v0.1.0

@@ -53,7 +53,7 @@ sprint, and each completed sprint is tagged as a release.
 |---|---|---|
 | 1 | CLI tooling and schemas: Gradle runner, log parser, data contracts | Done (v0.1.0) |
 | 1.5 | Cross-platform: macOS and Windows | Done (v0.2.0) |
-| 2 | LangGraph core: analyzer, planner, coder and verifier nodes | Done (v0.3.0) |
+| 2 | LangGraph core: analyzer, planner, coder and verifier nodes | Done (v0.3.1) |
 | 3 | Reflection and self-healing: reflector, retry routing, git rollback | Next |
 | 4 | Evals, tracing (Langfuse) and packaging (CLI) | Planned |
 
@@ -291,7 +291,7 @@ fallback.
 
 The linear pipeline (`Ingestion → Analyzer → Planner → Coder → Verifier`, with
 stop-on-error conditional routing and an in-memory checkpointer) is implemented
-in `v0.3.0`. The `Reflector` retry loop and `Fallback` git rollback arrive in
+in `v0.3.1`. The `Reflector` retry loop and `Fallback` git rollback arrive in
 Sprint 3.
 
 The Verifier runs in two steps:
