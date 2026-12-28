@@ -23,7 +23,7 @@ uv run ruff format .                                       # format
 uv run mypy src tests                                      # strict type check
 uv run pytest                                              # offline unit tests
 uv run pytest -m integration                               # real Gradle on the sandbox (JDK 17)
-uv run pytest -m llm                                       # live LLM + real Gradle (needs ANTHROPIC_API_KEY or KIMI_API_KEY)
+uv run pytest -m llm                                       # live LLM + real Gradle (needs ANTHROPIC_API_KEY, GEMINI_API_KEY, or KIMI_API_KEY)
 GRADLE_HEALER_RECORD_LOGS=1 uv run pytest -m integration   # re-record tests/fixtures/logs
 uv run pre-commit run --all-files                          # every hook once
 ```

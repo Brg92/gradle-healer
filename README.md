@@ -106,8 +106,9 @@ uv sync
 ### End-to-end test generation and verification
 
 Set the configured provider's API key (`ANTHROPIC_API_KEY` for `anthropic:...`,
-or `KIMI_API_KEY` for `kimi:...`; see [Configuration](#configuration)) and run
-the linear pipeline against a Gradle project:
+`GEMINI_API_KEY` for `gemini:...`, or `KIMI_API_KEY` for `kimi:...`; see
+[Configuration](#configuration)) and run the linear pipeline against a Gradle
+project:
 
 ```python
 import asyncio
@@ -232,6 +233,8 @@ Supported providers (checked fail-fast in `create_agent_deps()` /
 
 - `anthropic:<model-id>` (default `anthropic:claude-sonnet-5-5`): requires
   `ANTHROPIC_API_KEY`.
+- `gemini:<model-id>` (e.g. `gemini:gemini-helium` or `gemini:gemini-4-neon`):
+  requires `GEMINI_API_KEY`.
 - `kimi:<model-id>` (e.g. `kimi:kimi-k3` or `kimi:kimi-k3.1-pro`, via Moonshot
   AI's Anthropic-compatible endpoint): requires `KIMI_API_KEY`, with optional
   `KIMI_BASE_URL` (default `https://api.moonshot.ai/anthropic`).

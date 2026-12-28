@@ -3,6 +3,7 @@
 import pytest
 from langchain_anthropic import ChatAnthropic
 from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import ValidationError
 
 from gradle_healer.core.config import (
@@ -96,7 +97,7 @@ def test_load_settings_rejects_invalid_numeric_values(env_name: str, bad_value: 
 
 def test_resolve_chat_model_unknown_provider() -> None:
     settings = Settings(model="unknown:some-model")
-    with pytest.raises(ConfigurationError, match=r"anthropic.*kimi"):
+    with pytest.raises(ConfigurationError, match=r"anthropic.*gemini.*kimi"):
         resolve_chat_model(settings, {})
 
 
@@ -119,6 +120,27 @@ def test_resolve_chat_model_anthropic_offline() -> None:
     assert model.model == "claude-sonnet-5-5"
     assert model.max_tokens == 4096
     assert model.default_request_timeout == 90.0
+
+
+def test_resolve_chat_model_gemini_offline() -> None:
+    settings = Settings(
+        model="gemini:gemini-helium",
+        max_tokens=4096,
+        llm_timeout_seconds=90.0,
+    )
+    model = resolve_chat_model(settings, {"GEMINI_API_KEY": "test-gemini-key"})
+    assert isinstance(model, BaseChatModel)
+    assert isinstance(model, ChatGoogleGenerativeAI)
+    assert model.model == "gemini-helium"
+    assert model.max_output_tokens == 4096
+    assert model.timeout == 90.0
+
+
+@pytest.mark.parametrize("environ", [{}, {"GEMINI_API_KEY": ""}, {"GEMINI_API_KEY": "   "}])
+def test_resolve_chat_model_gemini_missing_or_blank_api_key(environ: dict[str, str]) -> None:
+    settings = Settings(model="gemini:gemini-helium")
+    with pytest.raises(ConfigurationError, match="GEMINI_API_KEY"):
+        resolve_chat_model(settings, environ)
 
 
 def test_resolve_chat_model_kimi_default_base_url_offline() -> None:

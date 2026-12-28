@@ -77,6 +77,17 @@ async def test_plan_tests_truncated_via_finish_reason_length() -> None:
     assert result.code is AgentErrorCode.OUTPUT_TRUNCATED
 
 
+async def test_plan_tests_truncated_via_finish_reason_max_tokens_uppercase() -> None:
+    reply = text_reply("partial", response_metadata={"finish_reason": "MAX_TOKENS"})
+    model = ScriptedChatModel(messages=iter([reply]))
+
+    result = await plan_tests(model, _target(), _context())
+
+    assert isinstance(result, AgentError)
+    assert result.stage is AgentStage.PLANNER
+    assert result.code is AgentErrorCode.OUTPUT_TRUNCATED
+
+
 async def test_plan_tests_no_plan_on_plain_text_reply() -> None:
     text = "I think you should test load() with mockk."
     model = ScriptedChatModel(messages=iter([text_reply(text)]))

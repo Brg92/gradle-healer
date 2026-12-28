@@ -115,6 +115,7 @@ async def test_generate_test_file_allows_body_syntax_error_for_verifier(tmp_path
     [
         {"stop_reason": "max_tokens"},
         {"finish_reason": "length"},
+        {"finish_reason": "MAX_TOKENS"},
     ],
 )
 async def test_output_truncated_wins_over_unclosed_fence(

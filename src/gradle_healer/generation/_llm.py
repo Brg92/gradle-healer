@@ -34,7 +34,12 @@ def is_truncated(raw: BaseMessage) -> bool:
         return False
     stop_reason = meta.get("stop_reason")
     finish_reason = meta.get("finish_reason")
-    return stop_reason == "max_tokens" or finish_reason in ("length", "max_tokens")
+    stop_hit = isinstance(stop_reason, str) and stop_reason.lower() == "max_tokens"
+    finish_hit = isinstance(finish_reason, str) and finish_reason.lower() in (
+        "length",
+        "max_tokens",
+    )
+    return stop_hit or finish_hit
 
 
 def log_token_usage(

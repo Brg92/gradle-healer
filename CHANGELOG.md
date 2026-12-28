@@ -20,8 +20,9 @@ verification (Sprint 2).
 - Runtime configuration in `core/config.py`: `ConfigurationError`, `Settings`
   (`GRADLE_HEALER_MODEL`, `GRADLE_HEALER_MAX_TOKENS`,
   `GRADLE_HEALER_LLM_TIMEOUT`, `GRADLE_HEALER_BUILD_TIMEOUT`), `load_settings`,
-  and `resolve_chat_model` with built-in `"anthropic"` (`ANTHROPIC_API_KEY`)
-  and `"kimi"` (`KIMI_API_KEY`, optional `KIMI_BASE_URL` defaulting to
+  and `resolve_chat_model` with built-in `"anthropic"` (`ANTHROPIC_API_KEY`),
+  `"gemini"` (`GEMINI_API_KEY`, via `langchain-google-genai`), and `"kimi"`
+  (`KIMI_API_KEY`, optional `KIMI_BASE_URL` defaulting to
   `https://api.moonshot.ai/anthropic`) providers and fail-fast API key
   validation.
 - Static `tree-sitter-kotlin` and `tomllib` analysis under `analysis/`:

@@ -85,8 +85,27 @@ def _build_kimi_model(
     )
 
 
+def _build_gemini_model(
+    model_id: str,
+    settings: "Settings",
+    api_key: str,
+    environ: Mapping[str, str],
+) -> BaseChatModel:
+    _ = environ
+    from langchain_google_genai import ChatGoogleGenerativeAI
+    from pydantic import SecretStr
+
+    return ChatGoogleGenerativeAI(
+        model=model_id,
+        max_output_tokens=settings.max_tokens,
+        timeout=settings.llm_timeout_seconds,
+        google_api_key=SecretStr(api_key),
+    )
+
+
 _PROVIDERS: dict[str, _ProviderSpec] = {
     "anthropic": _ProviderSpec(api_key_env="ANTHROPIC_API_KEY", factory=_build_anthropic_model),
+    "gemini": _ProviderSpec(api_key_env="GEMINI_API_KEY", factory=_build_gemini_model),
     "kimi": _ProviderSpec(api_key_env="KIMI_API_KEY", factory=_build_kimi_model),
 }
 
