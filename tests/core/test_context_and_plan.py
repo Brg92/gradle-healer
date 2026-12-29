@@ -438,6 +438,75 @@ def test_plan_json_schema_is_portable() -> None:
             assert sorted(node["required"]) == sorted(node["properties"]), node.get("title")
 
 
+def _reflection_data(**overrides: Any) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "category": "unresolved_reference",
+        "root_cause": "Missing import for kotlinx.coroutines.test.runTest.",
+        "fixes": [
+            "Add `import kotlinx.coroutines.test.runTest`.",
+            "Wrap the test body in `runTest { ... }`.",
+        ],
+    }
+    data.update(overrides)
+    return data
+
+
+def test_reflection_feedback_round_trip_and_stripping() -> None:
+    feedback = schemas.ReflectionFeedback.model_validate(
+        _reflection_data(
+            root_cause="  Missing import. \n",
+            fixes=[" Add import. ", "\tUse runTest.\n"],
+        )
+    )
+
+    assert feedback.category is schemas.ReflectionCategory.UNRESOLVED_REFERENCE
+    assert feedback.root_cause == "Missing import."
+    assert feedback.fixes == ["Add import.", "Use runTest."]
+    assert schemas.ReflectionFeedback.model_validate_json(feedback.model_dump_json()) == feedback
+
+
+@pytest.mark.parametrize("field", list(schemas.ReflectionFeedback.model_fields))
+def test_every_reflection_feedback_field_is_required(field: str) -> None:
+    data = _reflection_data()
+    del data[field]
+
+    with pytest.raises(ValidationError, match="Field required"):
+        schemas.ReflectionFeedback.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"category": "unknown"}, "Input should be 'unresolved_reference'"),
+        ({"root_cause": "   "}, "root_cause must not be blank"),
+        ({"root_cause": "r" * 501}, "root_cause must be at most 500 characters, got 501"),
+        ({"fixes": []}, "fixes must contain 1 to 5 items, got 0"),
+        ({"fixes": [f"fix {i}" for i in range(6)]}, "fixes must contain 1 to 5 items, got 6"),
+        ({"fixes": ["valid", "  "]}, "fixes[1] must not be blank"),
+        ({"fixes": ["f" * 301]}, "fixes[0] must be at most 300 characters, got 301"),
+        (
+            {"fixes": ["Add import", "add import"]},
+            "fixes must be unique ignoring case, duplicated: add import",
+        ),
+        ({"extra_key": 1}, "Extra inputs are not permitted"),
+    ],
+)
+def test_reflection_feedback_rejects(overrides: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=re.escape(message)):
+        schemas.ReflectionFeedback.model_validate(_reflection_data(**overrides))
+
+
+def test_reflection_feedback_json_schema_is_portable() -> None:
+    nodes = _subschemas(schemas.ReflectionFeedback.model_json_schema())
+
+    assert len([node for node in nodes if node.get("type") == "object"]) == 1
+    for node in nodes:
+        assert not _NON_PORTABLE_KEYWORDS & node.keys(), node
+        if node.get("type") == "object":
+            assert node["additionalProperties"] is False, node.get("title")
+            assert sorted(node["required"]) == sorted(node["properties"]), node.get("title")
+
+
 @pytest.mark.parametrize(
     "model",
     [
@@ -448,6 +517,7 @@ def test_plan_json_schema_is_portable() -> None:
         TargetClassContext,
         PlannedTestCase,
         CodePatchPlan,
+        schemas.ReflectionFeedback,
     ],
 )
 def test_models_document_every_field(model: type[BaseModel]) -> None:
@@ -457,6 +527,15 @@ def test_models_document_every_field(model: type[BaseModel]) -> None:
     assert all(field.description for field in model.model_fields.values())
 
 
-@pytest.mark.parametrize("enum", [ModuleKind, ClassKind, schemas.TestLibrary, schemas.TestCategory])
+@pytest.mark.parametrize(
+    "enum",
+    [
+        ModuleKind,
+        ClassKind,
+        schemas.TestLibrary,
+        schemas.TestCategory,
+        schemas.ReflectionCategory,
+    ],
+)
 def test_enums_have_schema_description(enum: type) -> None:
     assert TypeAdapter(enum).json_schema().get("description")

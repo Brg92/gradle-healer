@@ -13,6 +13,7 @@ from gradle_healer.core.config import (
     DEFAULT_KIMI_BASE_URL,
     DEFAULT_LLM_MAX_RETRIES,
     DEFAULT_LLM_TIMEOUT_SECONDS,
+    DEFAULT_MAX_RETRIES,
     DEFAULT_MAX_TOKENS,
     DEFAULT_MODEL,
     ConfigurationError,
@@ -29,6 +30,7 @@ def test_load_settings_defaults() -> None:
     assert settings.max_tokens == DEFAULT_MAX_TOKENS == 8192
     assert settings.llm_timeout_seconds == DEFAULT_LLM_TIMEOUT_SECONDS == 120.0
     assert settings.build_timeout_seconds == DEFAULT_BUILD_TIMEOUT_SECONDS == 600.0
+    assert settings.max_retries == DEFAULT_MAX_RETRIES == 3
 
 
 def test_load_settings_overrides() -> None:
@@ -75,6 +77,12 @@ def test_load_settings_rejects_malformed_model(bad_model: str) -> None:
         load_settings({"GRADLE_HEALER_MODEL": bad_model})
 
 
+@pytest.mark.parametrize("raw", ["0", "5", "10"])
+def test_load_settings_max_retries_overrides(raw: str) -> None:
+    settings = load_settings({"GRADLE_HEALER_MAX_RETRIES": raw})
+    assert settings.max_retries == int(raw)
+
+
 @pytest.mark.parametrize(
     ("env_name", "bad_value"),
     [
@@ -92,6 +100,10 @@ def test_load_settings_rejects_malformed_model(bad_model: str) -> None:
         ("GRADLE_HEALER_BUILD_TIMEOUT", "0"),
         ("GRADLE_HEALER_BUILD_TIMEOUT", "inf"),
         ("GRADLE_HEALER_BUILD_TIMEOUT", "nan"),
+        ("GRADLE_HEALER_MAX_RETRIES", ""),
+        ("GRADLE_HEALER_MAX_RETRIES", "abc"),
+        ("GRADLE_HEALER_MAX_RETRIES", "-1"),
+        ("GRADLE_HEALER_MAX_RETRIES", "11"),
     ],
 )
 def test_load_settings_rejects_invalid_numeric_values(env_name: str, bad_value: str) -> None:

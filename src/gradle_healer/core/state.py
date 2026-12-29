@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import MappingProxyType
 from typing import NotRequired, Self, TypedDict
 
@@ -14,6 +14,7 @@ from gradle_healer.core.schemas import (
     BuildResult,
     CodePatchPlan,
     ModuleKind,
+    ReflectionFeedback,
     SourceLocation,
     TargetClassContext,
     validate_relative_path,
@@ -24,6 +25,14 @@ from gradle_healer.core.validation import PlanIssue, describe_dir, module_dir
 _MESSAGE_MAX_CHARS = 500
 _MODEL_OUTPUT_MAX_CHARS = 20_000
 _GENERATED_CONTENT_MAX_CHARS = 100_000
+_ROLLBACK_DETAIL_MAX_CHARS = 300
+_MAX_ROLLBACK_FILES = 20
+
+
+def _validate_project_relative_path(value: str) -> str:
+    if PureWindowsPath(value).drive:
+        raise ValueError(f"path must not include a drive prefix, got {value!r}")
+    return validate_relative_path(value)
 
 
 # --- AgentStage ---
@@ -35,6 +44,8 @@ class AgentStage(StrEnum):
     PLANNER = "planner"
     CODER = "coder"
     VERIFIER = "verifier"
+    REFLECTOR = "reflector"
+    FALLBACK = "fallback"
 
 
 # --- AgentErrorCode ---
@@ -64,7 +75,11 @@ class AgentErrorCode(StrEnum):
     TEST_FILE_EXISTS = "test_file_exists"
     UNSAFE_PATH = "unsafe_path"
 
-    # Shared by Planner and Coder
+    # Reflector
+    NO_REFLECTION = "no_reflection"
+    INVALID_REFLECTION = "invalid_reflection"
+
+    # Shared by Planner, Coder, and Reflector
     OUTPUT_TRUNCATED = "output_truncated"
 
 
@@ -86,7 +101,11 @@ ERROR_CODE_STAGES: Mapping[AgentErrorCode, frozenset[AgentStage]] = MappingProxy
         AgentErrorCode.CODE_MISMATCH: frozenset({AgentStage.CODER}),
         AgentErrorCode.TEST_FILE_EXISTS: frozenset({AgentStage.CODER}),
         AgentErrorCode.UNSAFE_PATH: frozenset({AgentStage.CODER}),
-        AgentErrorCode.OUTPUT_TRUNCATED: frozenset({AgentStage.PLANNER, AgentStage.CODER}),
+        AgentErrorCode.NO_REFLECTION: frozenset({AgentStage.REFLECTOR}),
+        AgentErrorCode.INVALID_REFLECTION: frozenset({AgentStage.REFLECTOR}),
+        AgentErrorCode.OUTPUT_TRUNCATED: frozenset(
+            {AgentStage.PLANNER, AgentStage.CODER, AgentStage.REFLECTOR}
+        ),
     }
 )
 
@@ -230,6 +249,92 @@ class GeneratedTest(BaseModel):
         return validate_source_path(value, "test")
 
 
+# --- TouchedFile & Rollback contracts ---
+class TouchedFile(BaseModel):
+    """Project-relative file created or modified by the agent during a run."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    path: str = Field(
+        max_length=PATH_MAX_CHARS,
+        description="Project-relative POSIX path of a file created or modified by the agent.",
+    )
+    created: bool = Field(
+        description="True when the file did not exist before this run and was created by the "
+        "agent; False if pre-existing.",
+    )
+
+    @field_validator("path")
+    @classmethod
+    def require_relative_posix_path(cls, value: str) -> str:
+        return _validate_project_relative_path(value)
+
+
+class RollbackBackend(StrEnum):
+    """Mechanism used to roll back a touched file during fallback cleanup."""
+
+    GIT = "git"
+    FILESYSTEM = "filesystem"
+    NONE = "none"
+
+
+class FileRollbackOutcome(BaseModel):
+    """Outcome of rolling back a single touched file during fallback cleanup."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    path: str = Field(
+        max_length=PATH_MAX_CHARS,
+        description="Project-relative POSIX path of the touched file.",
+    )
+    backend: RollbackBackend = Field(
+        description="Mechanism used to restore or remove the file.",
+    )
+    restored: bool = Field(
+        description="True if the file was reverted/removed (or already absent); False if "
+        "rollback could not restore it.",
+    )
+    detail: str | None = Field(
+        default=None,
+        max_length=_ROLLBACK_DETAIL_MAX_CHARS,
+        description="Optional diagnostic message when rollback was skipped or failed.",
+    )
+
+    @field_validator("path")
+    @classmethod
+    def require_relative_posix_path(cls, value: str) -> str:
+        return _validate_project_relative_path(value)
+
+
+class RollbackResult(BaseModel):
+    """Aggregated outcome of fallback rollback across all touched files."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    files: list[FileRollbackOutcome] = Field(
+        default_factory=list,
+        max_length=_MAX_ROLLBACK_FILES,
+        description="Per-file rollback outcomes in the order processed; paths are unique.",
+    )
+
+    @property
+    def all_restored(self) -> bool:
+        return all(entry.restored for entry in self.files)
+
+    @field_validator("files")
+    @classmethod
+    def require_unique_paths(cls, value: list[FileRollbackOutcome]) -> list[FileRollbackOutcome]:
+        seen: set[str] = set()
+        repeated: list[str] = []
+        for entry in value:
+            if entry.path in seen and entry.path not in repeated:
+                repeated.append(entry.path)
+            seen.add(entry.path)
+        if repeated:
+            raise ValueError(f"files paths must be unique, duplicated: {', '.join(repeated)}")
+        return value
+
+
 # --- AgentState ---
 class AgentState(TypedDict):
     """LangGraph state for a single GradleHealer run."""
@@ -242,6 +347,12 @@ class AgentState(TypedDict):
     generated_test: NotRequired[GeneratedTest]
     build_result: NotRequired[BuildResult]
     error: NotRequired[AgentError]
+    retries: NotRequired[int]
+    max_retries: NotRequired[int]
+    touched_files: NotRequired[list[TouchedFile]]
+    previous_test: NotRequired[GeneratedTest]
+    reflection: NotRequired[ReflectionFeedback]
+    rollback: NotRequired[RollbackResult]
 
 
 class AgentStateUpdate(TypedDict, total=False):
@@ -253,3 +364,9 @@ class AgentStateUpdate(TypedDict, total=False):
     generated_test: GeneratedTest
     build_result: BuildResult
     error: AgentError
+    retries: int
+    max_retries: int
+    touched_files: list[TouchedFile]
+    previous_test: GeneratedTest
+    reflection: ReflectionFeedback
+    rollback: RollbackResult
