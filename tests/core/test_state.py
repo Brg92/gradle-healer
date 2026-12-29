@@ -13,8 +13,12 @@ from gradle_healer.core.state import (
     AgentStage,
     AgentState,
     AgentStateUpdate,
+    FileRollbackOutcome,
     GeneratedTest,
+    RollbackBackend,
+    RollbackResult,
     TargetLocation,
+    TouchedFile,
 )
 from gradle_healer.core.validation import PlanIssue, PlanIssueCode
 from tests.core.user_view_model import SOURCE_FILE, TEST_FILE
@@ -40,13 +44,14 @@ def test_error_code_stages_covers_every_error_code_exactly_once() -> None:
     assert set(ERROR_CODE_STAGES) == set(AgentErrorCode)
     for code, stages in ERROR_CODE_STAGES.items():
         if code is AgentErrorCode.OUTPUT_TRUNCATED:
-            assert stages == frozenset({AgentStage.PLANNER, AgentStage.CODER})
+            assert stages == frozenset({AgentStage.PLANNER, AgentStage.CODER, AgentStage.REFLECTOR})
         else:
             assert len(stages) == 1
 
 
-def test_verifier_has_no_error_codes() -> None:
+def test_verifier_and_fallback_have_no_error_codes() -> None:
     assert all(AgentStage.VERIFIER not in stages for stages in ERROR_CODE_STAGES.values())
+    assert all(AgentStage.FALLBACK not in stages for stages in ERROR_CODE_STAGES.values())
 
 
 # --- AgentError: valid and invalid cases ---
@@ -285,10 +290,84 @@ def test_generated_test_rejects_invalid(overrides: dict[str, object], message: s
         GeneratedTest.model_validate(payload)
 
 
+# --- TouchedFile, FileRollbackOutcome, and RollbackResult ---
+
+
+def test_touched_file_and_rollback_models_round_trip() -> None:
+    touched = TouchedFile(path=TEST_FILE, created=True)
+    assert TouchedFile.model_validate_json(touched.model_dump_json()) == touched
+
+    outcome = FileRollbackOutcome(path=TEST_FILE, backend=RollbackBackend.FILESYSTEM, restored=True)
+    assert FileRollbackOutcome.model_validate_json(outcome.model_dump_json()) == outcome
+
+    rollback = RollbackResult(files=[outcome])
+    assert rollback.all_restored is True
+    assert "all_restored" not in rollback.model_dump()
+    assert RollbackResult.model_validate_json(rollback.model_dump_json()) == rollback
+
+    partial = RollbackResult(
+        files=[
+            outcome,
+            FileRollbackOutcome(
+                path=SOURCE_FILE,
+                backend=RollbackBackend.GIT,
+                restored=False,
+                detail="git checkout failed",
+            ),
+        ]
+    )
+    assert partial.all_restored is False
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "/abs/path/Foo.kt",
+        "C:/repo/Foo.kt",
+        "core/../Foo.kt",
+        "core\\src\\Foo.kt",
+    ],
+)
+def test_touched_file_and_rollback_outcome_reject_unsafe_paths(bad_path: str) -> None:
+    with pytest.raises(ValidationError):
+        TouchedFile(path=bad_path, created=True)
+    with pytest.raises(ValidationError):
+        FileRollbackOutcome(path=bad_path, backend=RollbackBackend.NONE, restored=False)
+
+
+def test_rollback_result_rejects_duplicate_paths_and_extra_fields() -> None:
+    outcome = FileRollbackOutcome(path=TEST_FILE, backend=RollbackBackend.FILESYSTEM, restored=True)
+    with pytest.raises(ValidationError, match="files paths must be unique"):
+        RollbackResult(files=[outcome, outcome])
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        TouchedFile.model_validate({"path": TEST_FILE, "created": True, "extra": 1})
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        FileRollbackOutcome.model_validate(
+            {
+                "path": TEST_FILE,
+                "backend": RollbackBackend.GIT,
+                "restored": True,
+                "extra": 1,
+            }
+        )
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        RollbackResult.model_validate({"files": [], "extra": 1})
+
+
 # --- Schema descriptions and TypedDicts ---
 
 
-@pytest.mark.parametrize("model", [AgentError, TargetLocation, GeneratedTest])
+@pytest.mark.parametrize(
+    "model",
+    [
+        AgentError,
+        TargetLocation,
+        GeneratedTest,
+        TouchedFile,
+        FileRollbackOutcome,
+        RollbackResult,
+    ],
+)
 def test_state_models_document_every_field(model: type[BaseModel]) -> None:
     schema = model.model_json_schema()
 
@@ -296,7 +375,7 @@ def test_state_models_document_every_field(model: type[BaseModel]) -> None:
     assert all(field.description for field in model.model_fields.values())
 
 
-@pytest.mark.parametrize("enum", [AgentStage, AgentErrorCode])
+@pytest.mark.parametrize("enum", [AgentStage, AgentErrorCode, RollbackBackend])
 def test_state_enums_have_schema_description(enum: type) -> None:
     assert TypeAdapter(enum).json_schema().get("description")
 

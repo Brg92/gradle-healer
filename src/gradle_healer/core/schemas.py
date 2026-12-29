@@ -802,3 +802,65 @@ class CodePatchPlan(BaseModel):
         if file_name != expected:
             raise ValueError(f"test_file must be named {expected!r}, got {file_name!r}")
         return self
+
+
+# =============================================================================
+# Reflector output: ReflectionFeedback (LLM structured output)
+# =============================================================================
+# Same portable JSON Schema rules as CodePatchPlan: native types only, no Field
+# constraints, no defaults; every rule lives in a validator and field description.
+
+_ROOT_CAUSE_MAX_CHARS = 500
+_FIX_ITEM_MAX_CHARS = 300
+_MAX_FIX_ITEMS = 5
+
+
+# --- ReflectionCategory ---
+class ReflectionCategory(StrEnum):
+    """Primary category of a Kotlin/Android unit test compilation or runtime failure."""
+
+    UNRESOLVED_REFERENCE = "unresolved_reference"
+    TYPE_OR_SIGNATURE_MISMATCH = "type_or_signature_mismatch"
+    MOCKK_USAGE = "mockk_usage"
+    COROUTINE_OR_TURBINE = "coroutine_or_turbine"
+    ASSERTION_MISMATCH = "assertion_mismatch"
+    OTHER = "other"
+
+
+# --- ReflectionFeedback ---
+class ReflectionFeedback(BaseModel):
+    """Reflector output: root-cause diagnosis and repair steps for the failing test file."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    category: ReflectionCategory = Field(
+        description="Primary failure category for the failing unit test build.",
+    )
+    root_cause: str = Field(
+        description=f"Concise root-cause diagnosis of the primary compiler or test error, "
+        f"at most {_ROOT_CAUSE_MAX_CHARS} characters.",
+    )
+    fixes: list[str] = Field(
+        description=f"Concrete repair actions to apply to the generated test file: 1 to "
+        f"{_MAX_FIX_ITEMS} unique items, each at most {_FIX_ITEM_MAX_CHARS} characters.",
+    )
+
+    @field_validator("root_cause")
+    @classmethod
+    def check_root_cause(cls, value: str) -> str:
+        return _clean_text(value, "root_cause", _ROOT_CAUSE_MAX_CHARS)
+
+    @field_validator("fixes")
+    @classmethod
+    def check_fixes(cls, value: list[str]) -> list[str]:
+        if not 1 <= len(value) <= _MAX_FIX_ITEMS:
+            raise ValueError(f"fixes must contain 1 to {_MAX_FIX_ITEMS} items, got {len(value)}")
+        cleaned = [
+            _clean_text(item, f"fixes[{index}]", _FIX_ITEM_MAX_CHARS)
+            for index, item in enumerate(value)
+        ]
+        if repeated := _duplicates([item.casefold() for item in cleaned]):
+            raise ValueError(
+                f"fixes must be unique ignoring case, duplicated: {', '.join(repeated)}"
+            )
+        return cleaned

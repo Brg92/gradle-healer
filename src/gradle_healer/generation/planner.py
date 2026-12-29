@@ -1,6 +1,5 @@
 """Planner generation logic: invokes a BaseChatModel to produce a validated CodePatchPlan."""
 
-import json
 import logging
 from collections.abc import Mapping
 
@@ -13,6 +12,7 @@ from gradle_healer.core.validation import PlanIssue, validate_plan_against_conte
 from gradle_healer.generation._llm import (
     MESSAGE_MAX_CHARS,
     MODEL_OUTPUT_MAX_CHARS,
+    format_structured_model_output,
     is_truncated,
     log_token_usage,
     message_char_count,
@@ -41,18 +41,6 @@ def _planner_error(
             truncate(model_output, MODEL_OUTPUT_MAX_CHARS) if model_output is not None else None
         ),
     )
-
-
-def _format_model_output(raw: BaseMessage) -> str:
-    parts: list[str] = []
-    if isinstance(raw, AIMessage) and raw.tool_calls:
-        parts.append(json.dumps(raw.tool_calls, default=str))
-    if isinstance(raw, AIMessage) and raw.invalid_tool_calls:
-        parts.append(json.dumps(raw.invalid_tool_calls, default=str))
-    text = raw.text
-    if text:
-        parts.append(text)
-    return truncate("\n".join(parts), MODEL_OUTPUT_MAX_CHARS)
 
 
 async def plan_tests(
@@ -89,7 +77,7 @@ async def plan_tests(
         )
 
     log_token_usage(logger, "Planner", PROMPT_VERSION, raw)
-    model_output = _format_model_output(raw)
+    model_output = format_structured_model_output(raw)
 
     # 1. Truncation always takes priority over partial/missing tool-call errors.
     if is_truncated(raw):

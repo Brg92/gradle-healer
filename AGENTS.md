@@ -190,16 +190,16 @@ uv run pre-commit run --all-files
   - [x] Nodes `ingestion_node`, `analyzer_node` (tree-sitter-kotlin), `planner_node`, `coder_node`, `verifier_node`.
   - [x] Linear pipeline: Ingestion → Analyzer → Planner → Coder → Verifier.
 - [ ] **Sprint 3: Reflection & Self-Healing.**
-  - `reflector_node` with a prompt specialized in Kotlin/MockK errors.
-  - Conditional routing on `failure_kind` with `MAX_RETRIES`.
-  - `fallback_node` with targeted git rollback.
+  - [ ] `reflector_node` with a prompt specialized in Kotlin/MockK errors.
+  - [ ] Conditional routing on `failure_kind` with `MAX_RETRIES`.
+  - [ ] `fallback_node` with targeted git rollback.
 - [ ] **Sprint 4: Evals, Tracing & Packaging.**
   - Langfuse on every node.
   - `evals/` + `run_benchmark.py`: pass@k, latency and cost per node.
   - Typer CLI.
   - README with Mermaid diagrams.
 
-**Current sprint: 2**
+**Current sprint: 3**
 
 ## Working mode
 

@@ -1,8 +1,11 @@
 """Coder generation logic: invokes a BaseChatModel, checks D14/D23, and writes the test file."""
 
 import asyncio
+import contextlib
 import logging
 import re
+import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
@@ -22,6 +25,7 @@ from gradle_healer.core.state import (
     AgentStage,
     GeneratedTest,
     TargetLocation,
+    TouchedFile,
 )
 from gradle_healer.generation._llm import (
     MESSAGE_MAX_CHARS,
@@ -31,7 +35,12 @@ from gradle_healer.generation._llm import (
     message_char_count,
     truncate,
 )
-from gradle_healer.prompts.coder import PROMPT_VERSION, build_coder_messages
+from gradle_healer.prompts._repair import RepairContext
+from gradle_healer.prompts.coder import (
+    PROMPT_VERSION,
+    REPAIR_PROMPT_VERSION,
+    build_coder_messages,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +80,8 @@ def _preflight_path_check(
     project_dir: Path,
     target: TargetLocation,
     plan: CodePatchPlan,
+    *,
+    allow_overwrite: bool,
 ) -> AgentError | None:
     test_file = plan.test_file
     if len(test_file) > PATH_MAX_CHARS:
@@ -117,7 +128,13 @@ def _preflight_path_check(
                 f"{current.relative_to(project_root).as_posix()!r}",
             )
 
-    if dest_path.exists() or dest_path.is_symlink():
+    if allow_overwrite:
+        if dest_path.is_symlink() or (dest_path.exists() and not dest_path.is_file()):
+            return _coder_error(
+                AgentErrorCode.UNSAFE_PATH,
+                f"Test file destination is a symlink or not a regular file: {test_file!r}",
+            )
+    elif dest_path.exists() or dest_path.is_symlink():
         return _coder_error(
             AgentErrorCode.TEST_FILE_EXISTS,
             f"Test file already exists and will not be overwritten: {test_file!r}",
@@ -287,6 +304,8 @@ def _write_test_file_atomic(
     plan: CodePatchPlan,
     code: str,
     model_output: str,
+    *,
+    allow_overwrite: bool,
 ) -> GeneratedTest | AgentError:
     project_root = project_dir.resolve()
     dest_path = project_root / plan.test_file
@@ -297,13 +316,46 @@ def _write_test_file_atomic(
             f"Resolved destination directory escapes project root: {plan.test_file!r}",
             model_output=model_output,
         )
-    try:
-        with dest_path.open("x", encoding="utf-8", newline="\n") as handle:
-            handle.write(code)
-    except FileExistsError:
+    if not allow_overwrite:
+        try:
+            with dest_path.open("x", encoding="utf-8", newline="\n") as handle:
+                handle.write(code)
+        except FileExistsError:
+            return _coder_error(
+                AgentErrorCode.TEST_FILE_EXISTS,
+                f"Test file already exists and will not be overwritten: {plan.test_file!r}",
+                model_output=model_output,
+            )
+        return GeneratedTest(path=plan.test_file, content=code)
+
+    if dest_path.is_symlink() or (dest_path.exists() and not dest_path.is_file()):
         return _coder_error(
-            AgentErrorCode.TEST_FILE_EXISTS,
-            f"Test file already exists and will not be overwritten: {plan.test_file!r}",
+            AgentErrorCode.UNSAFE_PATH,
+            f"Test file destination is a symlink or not a regular file: {plan.test_file!r}",
+            model_output=model_output,
+        )
+
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=dest_path.parent,
+            prefix=f".{dest_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(code)
+        tmp_path.replace(dest_path)
+    except OSError as exc:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink(missing_ok=True)
+        return _coder_error(
+            AgentErrorCode.UNSAFE_PATH,
+            f"Failed to atomically overwrite test file {plan.test_file!r}: {exc}",
             model_output=model_output,
         )
     return GeneratedTest(path=plan.test_file, content=code)
@@ -315,23 +367,34 @@ async def generate_test_file(
     target: TargetLocation,
     context: TargetClassContext,
     plan: CodePatchPlan,
+    *,
+    repair: RepairContext | None = None,
+    touched_files: Sequence[TouchedFile] = (),
 ) -> GeneratedTest | AgentError:
-    """Generate, structurally verify, and exclusively write a Kotlin unit test file."""
-    preflight_error = await asyncio.to_thread(_preflight_path_check, project_dir, target, plan)
+    """Generate, structurally verify, and atomically write a Kotlin unit test file."""
+    allow_overwrite = any(item.path == plan.test_file for item in touched_files)
+    preflight_error = await asyncio.to_thread(
+        _preflight_path_check,
+        project_dir,
+        target,
+        plan,
+        allow_overwrite=allow_overwrite,
+    )
     if preflight_error is not None:
         return preflight_error
 
-    messages = build_coder_messages(target, context, plan)
+    prompt_version = REPAIR_PROMPT_VERSION if repair is not None else PROMPT_VERSION
+    messages = build_coder_messages(target, context, plan, repair=repair)
     logger.info(
         "Invoking coder (prompt=%s, chars=%d, target=%s, test_file=%s)",
-        PROMPT_VERSION,
+        prompt_version,
         message_char_count(messages),
         context.fully_qualified_name,
         plan.test_file,
     )
 
     raw = await model.ainvoke(messages)
-    log_token_usage(logger, "Coder", PROMPT_VERSION, raw)
+    log_token_usage(logger, "Coder", prompt_version, raw)
 
     raw_text = raw.text.replace("\r\n", "\n").replace("\r", "\n")
     model_output = truncate(raw_text, MODEL_OUTPUT_MAX_CHARS)
@@ -371,4 +434,11 @@ async def generate_test_file(
     if mismatch is not None:
         return mismatch
 
-    return await asyncio.to_thread(_write_test_file_atomic, project_dir, plan, code, model_output)
+    return await asyncio.to_thread(
+        _write_test_file_atomic,
+        project_dir,
+        plan,
+        code,
+        model_output,
+        allow_overwrite=allow_overwrite,
+    )

@@ -17,11 +17,13 @@ DEFAULT_MAX_TOKENS = 8192
 DEFAULT_LLM_MAX_RETRIES = 2
 DEFAULT_LLM_TIMEOUT_SECONDS = 120.0
 DEFAULT_BUILD_TIMEOUT_SECONDS = 600.0
+DEFAULT_MAX_RETRIES = 3
 
 _ENV_MODEL = "GRADLE_HEALER_MODEL"
 _ENV_MAX_TOKENS = "GRADLE_HEALER_MAX_TOKENS"
 _ENV_LLM_TIMEOUT = "GRADLE_HEALER_LLM_TIMEOUT"
 _ENV_BUILD_TIMEOUT = "GRADLE_HEALER_BUILD_TIMEOUT"
+_ENV_MAX_RETRIES = "GRADLE_HEALER_MAX_RETRIES"
 _ENV_KIMI_BASE_URL = "KIMI_BASE_URL"
 
 
@@ -161,6 +163,13 @@ class Settings(BaseModel):
         gt=0,
         description="Timeout in seconds for each Gradle invocation; must be finite and positive.",
     )
+    max_retries: int = Field(
+        default=DEFAULT_MAX_RETRIES,
+        ge=0,
+        le=10,
+        description="Maximum number of reflection/repair retries after the initial verification "
+        "attempt.",
+    )
 
     @field_validator("model")
     @classmethod
@@ -190,10 +199,11 @@ _FIELD_TO_ENV: dict[str, str] = {
     "max_tokens": _ENV_MAX_TOKENS,
     "llm_timeout_seconds": _ENV_LLM_TIMEOUT,
     "build_timeout_seconds": _ENV_BUILD_TIMEOUT,
+    "max_retries": _ENV_MAX_RETRIES,
 }
 
 
-def _parse_int(env_name: str, raw: str) -> int:
+def _parse_int(env_name: str, raw: str, *, minimum: int, maximum: int) -> int:
     text = raw.strip()
     if not text:
         raise ConfigurationError(f"{env_name} must not be blank")
@@ -201,8 +211,8 @@ def _parse_int(env_name: str, raw: str) -> int:
         value = int(text)
     except ValueError as exc:
         raise ConfigurationError(f"{env_name} must be an integer, got {raw!r}") from exc
-    if value < 1 or value > 200_000:
-        raise ConfigurationError(f"{env_name} must be between 1 and 200000, got {raw!r}")
+    if value < minimum or value > maximum:
+        raise ConfigurationError(f"{env_name} must be between {minimum} and {maximum}, got {raw!r}")
     return value
 
 
@@ -227,11 +237,17 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     if _ENV_MODEL in env:
         values["model"] = env[_ENV_MODEL]
     if _ENV_MAX_TOKENS in env:
-        values["max_tokens"] = _parse_int(_ENV_MAX_TOKENS, env[_ENV_MAX_TOKENS])
+        values["max_tokens"] = _parse_int(
+            _ENV_MAX_TOKENS, env[_ENV_MAX_TOKENS], minimum=1, maximum=200_000
+        )
     if _ENV_LLM_TIMEOUT in env:
         values["llm_timeout_seconds"] = _parse_float(_ENV_LLM_TIMEOUT, env[_ENV_LLM_TIMEOUT])
     if _ENV_BUILD_TIMEOUT in env:
         values["build_timeout_seconds"] = _parse_float(_ENV_BUILD_TIMEOUT, env[_ENV_BUILD_TIMEOUT])
+    if _ENV_MAX_RETRIES in env:
+        values["max_retries"] = _parse_int(
+            _ENV_MAX_RETRIES, env[_ENV_MAX_RETRIES], minimum=0, maximum=10
+        )
 
     try:
         return Settings.model_validate(values)

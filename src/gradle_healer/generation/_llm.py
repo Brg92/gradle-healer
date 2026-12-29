@@ -1,5 +1,6 @@
 """Shared internal helpers for LLM-backed generation stages."""
 
+import json
 import logging
 from collections.abc import Mapping
 from typing import Any
@@ -40,6 +41,19 @@ def is_truncated(raw: BaseMessage) -> bool:
         "max_tokens",
     )
     return stop_hit or finish_hit
+
+
+def format_structured_model_output(raw: BaseMessage) -> str:
+    """Format tool calls, invalid tool calls, and text content for error diagnostics."""
+    parts: list[str] = []
+    if isinstance(raw, AIMessage) and raw.tool_calls:
+        parts.append(json.dumps(raw.tool_calls, default=str))
+    if isinstance(raw, AIMessage) and raw.invalid_tool_calls:
+        parts.append(json.dumps(raw.invalid_tool_calls, default=str))
+    text = raw.text
+    if text:
+        parts.append(text)
+    return truncate("\n".join(parts), MODEL_OUTPUT_MAX_CHARS)
 
 
 def log_token_usage(
