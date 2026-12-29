@@ -5,6 +5,7 @@ it against the Analyzer's facts and returns structured issues that the
 Planner can be retried with. Pure functions only: no I/O, no LLM.
 """
 
+import re
 from enum import StrEnum
 from typing import Literal
 
@@ -15,6 +16,7 @@ from gradle_healer.core.schemas import CodePatchPlan, TargetClassContext, TestLi
 _MESSAGE_MAX_CHARS = 300
 _VALUE_MAX_CHARS = 80
 _ELLIPSIS = "…"
+_LEADING_ANNOTATION_RE = re.compile(r"^@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?:\([^()]*\))?\s*")
 
 
 # --- PlanIssueCode ---
@@ -65,9 +67,16 @@ def _quote(value: str) -> str:
     return repr(_truncate(value, _VALUE_MAX_CHARS))
 
 
-# 'Repository<User>?' -> 'Repository': generics and the nullability marker are ignored.
+# '@JvmSuppressWildcards Repository<User>?' -> 'Repository': annotations,
+# generics and the nullability marker are ignored.
 def _base_type(type_name: str) -> str:
-    return type_name.split("<", 1)[0].strip().removesuffix("?").strip()
+    cleaned = type_name.strip()
+    while True:
+        match = _LEADING_ANNOTATION_RE.match(cleaned)
+        if match is None:
+            break
+        cleaned = cleaned[match.end() :].lstrip()
+    return cleaned.split("<", 1)[0].strip().removesuffix("?").strip()
 
 
 # Module directory: everything before the first 'src/<source_set>/' pair, '' for the
@@ -150,8 +159,12 @@ def validate_plan_against_context(
     # 3. Test cases.
     members = [function.name for function in context.functions]
     members += [prop.name for prop in context.state_properties if prop.name not in members]
-    known_mocks = {parameter.name for parameter in context.constructor_params}
-    known_mocks |= {_base_type(parameter.type) for parameter in context.constructor_params}
+    known_mocks: set[str] = set()
+    for parameter in context.constructor_params:
+        base = _base_type(parameter.type)
+        known_mocks.add(parameter.name)
+        known_mocks.add(base)
+        known_mocks.add(base.rsplit(".", 1)[-1])
     constructor = ", ".join(
         f"{parameter.name}: {parameter.type}" for parameter in context.constructor_params
     )

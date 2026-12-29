@@ -183,6 +183,8 @@ async def test_comments_and_interpolations_are_ignored(tmp_path: Path) -> None:
             None,
         ),
         ('plugins { id("com.android.library") version "8.7.0" }\n', None),
+        ('plugins { id("com.android.library") /* ver */ version "8.7.0" }\n', None),
+        ('apply(plugin /* c */ = "com.android.application")\n', None),
         ('plugins { kotlin("android") version "2.0.20" }\n', None),
         ('plugins { id("com.android.library").version("8.7.0") }\n', None),
         (

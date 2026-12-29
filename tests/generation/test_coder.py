@@ -235,6 +235,43 @@ async def test_code_mismatch_private_test_method(tmp_path: Path) -> None:
     assert not (tmp_path / plan.test_file).exists()
 
 
+async def test_code_mismatch_method_without_test_annotation(tmp_path: Path) -> None:
+    plan = _plan()
+    kept = plan.test_cases[:-1]
+    last = plan.test_cases[-1]
+    methods = "\n".join(f"    @Test fun `{case.name}`() {{}}" for case in kept)
+    code = (
+        f"package com.example.sandbox\n\n"
+        f"class {plan.test_class_name} {{\n{methods}\n"
+        f"    fun `{last.name}`() {{}}\n}}\n"
+    )
+    model = ScriptedChatModel(messages=iter([text_reply(f"```kotlin\n{code}```")]))
+
+    err = _assert_coder_error(
+        await generate_test_file(tmp_path, model, _target(), _context(), plan),
+        AgentErrorCode.CODE_MISMATCH,
+    )
+    assert "@Test" in err.message
+    assert last.name in err.message
+    assert not (tmp_path / plan.test_file).exists()
+
+
+async def test_generate_test_file_accepts_qualified_test_annotations(tmp_path: Path) -> None:
+    plan = _plan()
+    annotations = ["@org.junit.Test(timeout = 100L)", "@org.junit.jupiter.api.Test"]
+    methods = "\n\n".join(
+        f"    {annotations[i % 2]}\n    fun `{case.name}`() {{}}"
+        for i, case in enumerate(plan.test_cases)
+    )
+    code = f"package com.example.sandbox\n\nclass {plan.test_class_name} {{\n{methods}\n}}\n"
+    model = ScriptedChatModel(messages=iter([text_reply(f"```kotlin\n{code}```")]))
+
+    result = await generate_test_file(tmp_path, model, _target(), _context(), plan)
+
+    assert isinstance(result, GeneratedTest)
+    assert (tmp_path / plan.test_file).is_file()
+
+
 async def test_code_mismatch_missing_or_unbackticked_method(tmp_path: Path) -> None:
     plan = _plan()
     kept = plan.test_cases[:-1]

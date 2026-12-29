@@ -200,6 +200,26 @@ def _find_test_class(root: Node, source: bytes, class_name: str) -> Node | None:
     return None
 
 
+def _has_test_annotation(func_node: Node, source: bytes) -> bool:
+    for child in func_node.children:
+        if child.type != "modifiers":
+            continue
+        for mod in child.children:
+            if mod.type != "annotation":
+                continue
+            type_nodes: list[Node] = []
+            for part in mod.children:
+                if part.type == "user_type":
+                    type_nodes.append(part)
+                elif part.type == "constructor_invocation":
+                    type_nodes.extend(c for c in part.children if c.type == "user_type")
+            for type_node in type_nodes:
+                base = node_text(type_node, source).split("<", 1)[0]
+                if base.rsplit(".", 1)[-1].strip() == "Test":
+                    return True
+    return False
+
+
 def _collect_method_names(class_node: Node, source: bytes) -> set[str]:
     body = next((c for c in class_node.children if c.type == "class_body"), None)
     if body is None:
@@ -209,6 +229,8 @@ def _collect_method_names(class_node: Node, source: bytes) -> set[str]:
         if child.type != "function_declaration":
             continue
         if _modifiers(child, source) & _NON_PUBLIC_METHOD_MODIFIERS:
+            continue
+        if not _has_test_annotation(child, source):
             continue
         name_node = child.child_by_field_name("name")
         if name_node is not None:
@@ -252,7 +274,8 @@ def _check_d23_structure(
         rendered = ", ".join(repr(name) for name in missing)
         return _coder_error(
             AgentErrorCode.CODE_MISMATCH,
-            f"Generated class is missing backtick-quoted planned test method(s): {rendered}",
+            f"Generated class is missing @Test-annotated, backtick-quoted planned test "
+            f"method(s): {rendered}",
             model_output=model_output,
         )
 

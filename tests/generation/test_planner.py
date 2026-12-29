@@ -1,8 +1,13 @@
 """Offline unit tests for gradle_healer.generation.planner."""
 
 import json
+from typing import Any
 
+from langchain_core.exceptions import OutputParserException
+from langchain_core.language_models.base import LanguageModelInput
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import Runnable, RunnableLambda
+from pydantic import BaseModel
 
 from gradle_healer.core.schemas import CodePatchPlan, ModuleKind, TargetClassContext
 from gradle_healer.core.state import AgentError, AgentErrorCode, AgentStage, TargetLocation
@@ -165,3 +170,30 @@ async def test_plan_tests_block_list_content_extracts_plain_text() -> None:
     assert result.stage is AgentStage.PLANNER
     assert result.code is AgentErrorCode.NO_PLAN
     assert result.model_output == "plain explanation without tool"
+
+
+async def test_plan_tests_empty_content_with_json_schema_parse_error_returns_no_plan() -> None:
+    class _EmptyJsonSchemaModel(ScriptedChatModel):
+        def with_structured_output(
+            self,
+            schema: dict[str, Any] | type,
+            *,
+            include_raw: bool = False,
+            **kwargs: Any,
+        ) -> Runnable[LanguageModelInput, dict[str, Any] | BaseModel]:
+            def _invoke(_: LanguageModelInput) -> dict[str, Any]:
+                return {
+                    "raw": AIMessage(content=""),
+                    "parsed": None,
+                    "parsing_error": OutputParserException("Invalid json output: "),
+                }
+
+            return RunnableLambda(_invoke)
+
+    model = _EmptyJsonSchemaModel(messages=iter([]))
+
+    result = await plan_tests(model, _target(), _context())
+
+    assert isinstance(result, AgentError)
+    assert result.stage is AgentStage.PLANNER
+    assert result.code is AgentErrorCode.NO_PLAN

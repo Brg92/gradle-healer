@@ -182,7 +182,7 @@ uv run pre-commit run --all-files
   - [x] `gradlew` vs `gradlew.bat` resolution and `extra_args` validation in `tools/gradle_runner.py`.
   - [x] Windows and macOS paths in `tools/log_parser.py` (drive letters, backslashes, `file:///C:/`, case-insensitive root stripping).
   - [x] Portable tests (`tests/tools/fake_process.py` and `psutil`, no `sh` / `pgrep`).
-  - [x] 3-OS CI matrix (`ubuntu-latest`, `macos-latest`, `windows-latest`), gated by `ci-ok`.
+  - [x] 3-OS CI matrix (`ubuntu-latest`, `macos-26-intel`, `windows-latest`), gated by `ci-ok`.
   - [x] CI triggers: `push` on `main` plus `pull_request` (unit checks on all PRs; integration on non-draft PRs and `main`).
   - [x] Per-OS Gradle log fixtures (`tests/fixtures/logs/{linux,macos,windows}/`) and `.github/workflows/record-logs.yml`.
 - [x] **Sprint 2: LangGraph Core.**

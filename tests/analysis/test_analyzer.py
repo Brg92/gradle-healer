@@ -333,6 +333,74 @@ async def test_top_level_sealed_subtypes_and_one_hop_related_type(tmp_path: Path
     assert "Success(val payload: Payload)" in ui_state_decl
 
 
+async def test_inline_comments_after_colons_are_skipped(tmp_path: Path) -> None:
+    src = (
+        "package com.example\n\n"
+        "class Sample(private val repo: /* dep */ UserRepository) {\n"
+        "    val stream: /* state */ Flow<User> = TODO()\n"
+        "    fun load(): /* ret */ Flow<User> = stream\n"
+        "}\n"
+    )
+    fixture = _make_project(tmp_path, target_source=src)
+    _write_file(
+        fixture.root / "core" / "src" / "main" / "kotlin" / "com" / "example" / "UserRepository.kt",
+        "package com.example\n\ninterface UserRepository\n",
+    )
+    _write_file(
+        fixture.root / "core" / "src" / "main" / "kotlin" / "com" / "example" / "User.kt",
+        "package com.example\n\ndata class User(val id: String)\n",
+    )
+
+    context = await analyze_target(fixture.root, fixture.target)
+    assert isinstance(context, TargetClassContext)
+    assert context.constructor_params == [Parameter(name="repo", type="UserRepository")]
+    assert context.state_properties == [
+        PropertySignature(name="stream", type="Flow<User>", is_flow=True)
+    ]
+    assert context.functions == [
+        FunctionSignature(
+            name="load",
+            parameters=[],
+            return_type="Flow<User>",
+            is_suspend=False,
+            returns_flow=True,
+        )
+    ]
+    related_names = {rt.name for rt in context.related_types}
+    assert "com.example.UserRepository" in related_names
+    assert "com.example.User" in related_names
+
+
+async def test_private_nested_sealed_subtype_excluded_from_one_hop(tmp_path: Path) -> None:
+    fixture = _make_project(
+        tmp_path,
+        target_source=("package com.example\n\nclass Sample {\n    val s: Box = TODO()\n}\n"),
+    )
+    _write_file(
+        fixture.root / "core" / "src" / "main" / "kotlin" / "com" / "example" / "Box.kt",
+        "package com.example\n\n"
+        "sealed class Box {\n"
+        "    data class PublicItem(val pub: PublicDep) : Box()\n"
+        "    private data class SecretItem(val sec: SecretDep) : Box()\n"
+        "}\n",
+    )
+    _write_file(
+        fixture.root / "core" / "src" / "main" / "kotlin" / "com" / "example" / "PublicDep.kt",
+        "package com.example\n\nclass PublicDep\n",
+    )
+    _write_file(
+        fixture.root / "core" / "src" / "main" / "kotlin" / "com" / "example" / "SecretDep.kt",
+        "package com.example\n\nclass SecretDep\n",
+    )
+
+    context = await analyze_target(fixture.root, fixture.target)
+    assert isinstance(context, TargetClassContext)
+    related_names = {rt.name for rt in context.related_types}
+    assert "com.example.Box" in related_names
+    assert "com.example.PublicDep" in related_names
+    assert "com.example.SecretDep" not in related_names
+
+
 # --- test_libraries detection ---
 
 
