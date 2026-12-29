@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.3.1] - 2026-12-28
+## [0.3.1] - 2026-12-29
 
 Sprint 2 hardening patch.
+
+### Changed
+
+- `.github/workflows/ci.yml` and `.github/workflows/record-logs.yml`: switched
+  macOS jobs from `macos-latest` (`arm64`) to `macos-26-intel` (`x64`) to avoid
+  hosted `arm64` runner queue timeouts while staying on macOS 26.
 
 ### Fixed
 

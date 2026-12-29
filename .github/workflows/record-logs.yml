@@ -32,7 +32,7 @@ jobs:
         include:
           - os: ubuntu-latest
             fixture_dir: linux
-          - os: macos-latest
+          - os: macos-26-intel
             fixture_dir: macos
           - os: windows-latest
             fixture_dir: windows
