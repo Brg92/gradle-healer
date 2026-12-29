@@ -6,15 +6,26 @@ from pathlib import Path
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from gradle_healer.core.schemas import CodePatchPlan, ModuleKind, TargetClassContext
+from gradle_healer.core.schemas import (
+    BuildResult,
+    CodePatchPlan,
+    CompilationError,
+    FailureKind,
+    ModuleKind,
+    ReflectionCategory,
+    ReflectionFeedback,
+    SourceLocation,
+    TargetClassContext,
+)
 from gradle_healer.core.state import (
     AgentError,
     AgentErrorCode,
     AgentStage,
     GeneratedTest,
     TargetLocation,
+    TouchedFile,
 )
-from gradle_healer.generation import generate_test_file
+from gradle_healer.generation import RepairContext, generate_test_file
 from tests.core.user_view_model import SOURCE_FILE, context_data, plan_data
 from tests.fakes import ScriptedChatModel, text_reply
 
@@ -349,3 +360,154 @@ async def test_unsafe_path_symlinked_ancestor_outside_root(tmp_path: Path) -> No
     )
     assert model.calls == []
     assert list(outside.rglob("*")) == []
+
+
+# --- Repair mode & tracked atomic overwrite ---
+
+
+def _repair_context(plan: CodePatchPlan, current_content: str) -> RepairContext:
+    build_result = BuildResult(
+        task=":core:test",
+        exit_code=1,
+        timed_out=False,
+        duration_seconds=1.0,
+        failed_task=":core:compileTestKotlin",
+        failure_kind=FailureKind.COMPILE_ERROR,
+        errors=[
+            CompilationError(
+                location=SourceLocation(file=plan.test_file, line=2, column=1),
+                message="Unresolved reference: foo",
+                is_primary=True,
+            )
+        ],
+        stdout="",
+        stderr="",
+    )
+    reflection = ReflectionFeedback(
+        category=ReflectionCategory.UNRESOLVED_REFERENCE,
+        root_cause="Missing foo import",
+        fixes=["Remove invalid foo call"],
+    )
+    return RepairContext(
+        attempt=1,
+        current_test=GeneratedTest(path=plan.test_file, content=current_content),
+        build_result=build_result,
+        reflection=reflection,
+    )
+
+
+async def test_repair_mode_atomically_overwrites_tracked_file(tmp_path: Path) -> None:
+    plan = _plan()
+    dest = tmp_path / plan.test_file
+    dest.parent.mkdir(parents=True)
+    old_code = "// broken draft\n"
+    dest.write_text(old_code, encoding="utf-8", newline="\n")
+
+    repaired_code = _valid_kotlin(plan)
+    model = ScriptedChatModel(messages=iter([text_reply(f"```kotlin\n{repaired_code}```")]))
+    repair = _repair_context(plan, old_code)
+
+    result = await generate_test_file(
+        tmp_path,
+        model,
+        _target(),
+        _context(),
+        plan,
+        repair=repair,
+        touched_files=[TouchedFile(path=plan.test_file, created=True)],
+    )
+
+    assert isinstance(result, GeneratedTest)
+    assert result.content == repaired_code
+    assert dest.read_text(encoding="utf-8") == repaired_code
+    assert list(dest.parent.glob("*.tmp")) == []
+
+
+async def test_repair_mode_rejects_untracked_existing_file_before_llm(tmp_path: Path) -> None:
+    plan = _plan()
+    dest = tmp_path / plan.test_file
+    dest.parent.mkdir(parents=True)
+    original = "// user owned test\n"
+    dest.write_text(original, encoding="utf-8", newline="\n")
+
+    model = ScriptedChatModel(messages=iter([text_reply("should not be called")]))
+    repair = _repair_context(plan, original)
+
+    _assert_coder_error(
+        await generate_test_file(
+            tmp_path,
+            model,
+            _target(),
+            _context(),
+            plan,
+            repair=repair,
+            touched_files=[],
+        ),
+        AgentErrorCode.TEST_FILE_EXISTS,
+    )
+    assert model.calls == []
+    assert dest.read_text(encoding="utf-8") == original
+
+
+async def test_repair_mode_failure_preserves_existing_file_and_leaves_no_tmp(
+    tmp_path: Path,
+) -> None:
+    plan = _plan()
+    dest = tmp_path / plan.test_file
+    dest.parent.mkdir(parents=True)
+    previous = "// previous valid-shape attempt\n"
+    dest.write_text(previous, encoding="utf-8", newline="\n")
+
+    bad_code = "package com.example.wrong\nclass WrongTest {}\n"
+    model = ScriptedChatModel(messages=iter([text_reply(f"```kotlin\n{bad_code}```")]))
+    repair = _repair_context(plan, previous)
+
+    _assert_coder_error(
+        await generate_test_file(
+            tmp_path,
+            model,
+            _target(),
+            _context(),
+            plan,
+            repair=repair,
+            touched_files=[TouchedFile(path=plan.test_file, created=True)],
+        ),
+        AgentErrorCode.CODE_MISMATCH,
+    )
+    assert dest.read_text(encoding="utf-8") == previous
+    assert list(dest.parent.glob("*.tmp")) == []
+
+
+async def test_repair_mode_rejects_symlink_destination_even_if_tracked(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    outside_file = tmp_path / "outside.kt"
+    outside_file.write_text("// outside\n", encoding="utf-8", newline="\n")
+
+    plan = _plan()
+    dest = project / plan.test_file
+    dest.parent.mkdir(parents=True)
+    try:
+        dest.symlink_to(outside_file)
+    except OSError as exc:
+        if sys.platform == "win32":
+            pytest.skip(f"Symlink creation unavailable on Windows: {exc}")
+        raise
+
+    model = ScriptedChatModel(messages=iter([text_reply("should not be called")]))
+    repair = _repair_context(plan, "// old\n")
+
+    _assert_coder_error(
+        await generate_test_file(
+            project,
+            model,
+            _target(),
+            _context(),
+            plan,
+            repair=repair,
+            touched_files=[TouchedFile(path=plan.test_file, created=True)],
+        ),
+        AgentErrorCode.UNSAFE_PATH,
+    )
+    assert model.calls == []
+    assert outside_file.read_text(encoding="utf-8") == "// outside\n"

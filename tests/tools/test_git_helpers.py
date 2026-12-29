@@ -295,6 +295,7 @@ async def test_real_local_git_rollback_preserves_unrelated_files(tmp_path: Path)
     await _git("init")
     await _git("config", "user.email", "test@example.com")
     await _git("config", "user.name", "Test User")
+    await _git("config", "commit.gpgsign", "false")
     await _git("add", ".")
     await _git("commit", "-m", "initial commit")
 

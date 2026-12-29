@@ -41,7 +41,8 @@ def _truncate(text: str, max_chars: int) -> str:
 
 
 def _sanitize_detail(text: str, project_root: Path) -> str:
-    cleaned = text.replace(str(project_root), "<project_root>").strip()
+    cleaned = text.replace(str(project_root), "<project_root>")
+    cleaned = cleaned.replace(project_root.as_posix(), "<project_root>").strip()
     cleaned = " ".join(cleaned.splitlines())
     return _truncate(cleaned, _DETAIL_MAX_CHARS)
 
